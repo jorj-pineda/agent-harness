@@ -156,10 +156,11 @@ class Grounder:
         if not isinstance(result, list):
             return
         for hit in result:
-            if not isinstance(hit, dict) or "path" not in hit or "line" not in hit:
+            if not isinstance(hit, dict):
                 continue
-            line = int(hit["line"])
-            path = str(hit["path"])
+            line, path = hit.get("line"), hit.get("path")
+            if type(line) is not int or line < 1 or not isinstance(path, str) or not path:
+                continue
             text = hit.get("text")
             snippet = text if isinstance(text, str) else None
             citation = CodeCitation(path=path, start_line=line, end_line=line, snippet=snippet)
