@@ -376,18 +376,20 @@ def build_code_tools(
             raise ToolError(f"Not a directory: {args.path}")
 
         entries: list[dict[str, str]] = []
-        for child in sorted(target.iterdir(), key=lambda p: p.name):
-            rel = workspace.relative_str(child)
-            if workspace.is_ignored(Path(rel)):
-                continue
-            kind = _entry_kind(child)
-            entries.append({"path": rel, "kind": kind})
-            if len(entries) > MAX_LIST_ENTRIES:
-                raise ToolError(
-                    f"list_dir exceeded {MAX_LIST_ENTRIES} entries; results are incomplete. "
-                    "Choose a narrower directory or use tree with a shallow depth."
-                )
-        return entries
+        with os.scandir(target) as children:
+            for entry in children:
+                child = target / entry.name
+                rel = workspace.relative_str(child)
+                if workspace.is_ignored(Path(rel)):
+                    continue
+                kind = _entry_kind(child)
+                entries.append({"path": rel, "kind": kind})
+                if len(entries) > MAX_LIST_ENTRIES:
+                    raise ToolError(
+                        f"list_dir exceeded {MAX_LIST_ENTRIES} entries; results are incomplete. "
+                        "Choose a narrower directory or use tree with a shallow depth."
+                    )
+        return sorted(entries, key=lambda entry: entry["path"])
 
     def tree(args: TreeInput) -> list[dict[str, str]]:
         log.info("code_tool=tree path=%s depth=%d", args.path, args.depth)
