@@ -1239,6 +1239,13 @@ async function loadHistory() {
   setBusy(true);
   try {
     const records = await getRuns({ limit: 20, offset: historyOffset });
+    if (!Array.isArray(records) || records.length > 20 ||
+        records.some(record => typeof record?.run_id !== "string" || !record.run_id.trim() ||
+          record.request?.user_id !== userId || typeof record.request.message !== "string" ||
+          !["running", "finished", "cancelled", "failed", "interrupted"].includes(record.status)) ||
+        new Set(records.map(record => record.run_id)).size !== records.length) {
+      throw new Error("Saved run history page is inconsistent.");
+    }
     els.history.replaceChildren();
     for (const record of records) {
       const completion = record.response?.completion_status || "unknown";
