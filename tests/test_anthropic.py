@@ -380,3 +380,27 @@ async def test_live_anthropic_chat() -> None:
         assert "claude" in resp.model
     finally:
         await provider.aclose()
+
+
+@pytest.mark.parametrize("tool_input", [[], "private-marker", 42])
+async def test_invalid_anthropic_tool_input_is_not_coerced_to_empty_arguments(tool_input):
+    client, _ = _messages_response(
+        {
+            "id": "invalid",
+            "type": "message",
+            "role": "assistant",
+            "model": "fixture",
+            "stop_reason": "tool_use",
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+            "content": [
+                {"type": "tool_use", "id": "tool", "name": "list_dir", "input": tool_input}
+            ],
+        }
+    )
+    provider = AnthropicProvider(api_key="test", model="fixture", http_client=client)
+    try:
+        with pytest.raises(ProviderError, match="must be a JSON object") as error:
+            await provider.chat([ChatMessage(role="user", content="hi")])
+        assert "private-marker" not in str(error.value)
+    finally:
+        await provider.aclose()
