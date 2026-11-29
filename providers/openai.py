@@ -227,6 +227,8 @@ def _response_from_openai(
     latency_ms: float,
     replay_reasoning_content: bool = False,
 ) -> ProviderResponse:
+    if not completion.choices:
+        raise ProviderError("OpenAI completion contained no choices")
     choice = completion.choices[0]
     message = choice.message
     continuation = None
