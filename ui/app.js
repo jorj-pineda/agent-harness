@@ -981,10 +981,15 @@ async function prepareContinuation() {
     const response = await fetch(`/sessions/${encodeURIComponent(target.sessionId)}?${query}`, { signal: controller.signal });
     if (!response.ok) throw new Error(`Saved history unavailable (HTTP ${response.status})`);
     const archive = await response.json();
-    if (archive.session?.session_id !== target.sessionId) throw new Error("Mismatched saved session");
+    if (archive?.session?.session_id !== target.sessionId || archive.session.user_id !== userId) {
+      throw new Error("Mismatched saved session");
+    }
     const turns = archive.session.turns;
     const last = Array.isArray(turns) ? turns[turns.length - 1] : null;
-    if (!last?.turn_id || !last.finished_at) throw new Error("No finalized saved turn to pin");
+    if (typeof last?.turn_id !== "string" || !last.turn_id.trim() ||
+        typeof last.finished_at !== "string" || !last.finished_at.trim()) {
+      throw new Error("No finalized saved turn to pin");
+    }
     if (reviewTarget === target) {
       continuationTurnId = last.turn_id;
       els.continuationTarget.textContent = `Source: ${target.sessionId}; pinned latest turn: ${last.turn_id}. Loading history grants no edit permission.`;
