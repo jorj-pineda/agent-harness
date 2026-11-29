@@ -543,6 +543,12 @@ function dispatchRequest(request, reviewOnly = false) {
   }
 }
 
+function validTurnCompletion(data) {
+  return typeof data?.answer === "string" &&
+    ["completed", "incomplete", "blocked", "budget_exhausted", "cancelled"].includes(data.completion_status) &&
+    ["not_run", "passed", "failed", "unavailable", "stale"].includes(data.verification_status);
+}
+
 // Live path: open an EventSource and draw tool cards as events arrive.
 function streamTurn(request, reviewAfter) {
   const block = el("div", "turn-block");
@@ -592,7 +598,14 @@ function streamTurn(request, reviewAfter) {
 
   es.addEventListener("turn_done", (e) => {
     done = true;
-    const data = JSON.parse(e.data).response;
+    let data;
+    try { data = JSON.parse(e.data)?.response; } catch (_) { /* invalid final event */ }
+    if (!validTurnCompletion(data)) {
+      uncertain = true;
+      sessionUsable = false;
+      finishWith(el("div", "msg error", "Turn completion is unconfirmed. Check the retained submission before starting new work."));
+      return;
+    }
     sessionUsable = !reviewAfter && data.completion_status !== "cancelled";
     cancelRequested = false;
     uncertain = false;
@@ -647,6 +660,7 @@ async function postTurn(request, reviewAfter) {
       return;
     }
     const data = await resp.json();
+    if (!validTurnCompletion(data)) throw new Error("Turn completion is unconfirmed");
     sessionUsable = !reviewAfter && data.completion_status !== "cancelled";
     cancelRequested = false;
     uncertain = false;
