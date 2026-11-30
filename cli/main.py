@@ -937,7 +937,12 @@ def _read_recovery_selection(selection_file: Path, *, max_bytes: int = 8192) -> 
             result[key] = value
         return result
 
-    selection = json.loads(content.decode("utf-8"), object_pairs_hook=unique_keys)
+    def invalid_constant(_value: str) -> None:
+        raise ValueError("Non-finite constants are not valid JSON")
+
+    selection = json.loads(
+        content.decode("utf-8"), object_pairs_hook=unique_keys, parse_constant=invalid_constant
+    )
     if not isinstance(selection, dict):
         raise ValueError("Selection must be a JSON object")
     return selection
