@@ -121,3 +121,14 @@ def test_wrong_arity_raises() -> None:
         def too_many(a: _Args, b: _Args) -> int:
             """Doc."""
             return 0
+
+
+def test_keyword_only_tool_input_is_rejected_before_registration():
+    registry = ToolRegistry()
+
+    def call(*, args: _Args) -> None:
+        """Demonstrate an unsupported input signature."""
+
+    with pytest.raises(ToolError, match="positional argument"):
+        tool(registry=registry)(call)
+    assert not registry.names()
