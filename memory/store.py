@@ -103,7 +103,7 @@ def _workspace_key(root: str | None) -> str | None:
     if root is None:
         return None
     path = Path(root)
-    if not path.is_absolute() or ".." in path.parts or str(path) != root:
+    if "\x00" in root or not path.is_absolute() or ".." in path.parts or str(path) != root:
         raise ValueError("workspace_root must be a canonical absolute path")
     return root
 
