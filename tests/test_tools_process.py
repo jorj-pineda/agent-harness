@@ -144,3 +144,34 @@ async def test_repeated_cancellation_waits_for_owned_process_cleanup(tmp_path, m
                 await original(process)
     assert settled.is_set()
     assert all(process.returncode is not None for process in owned)
+
+
+async def test_reader_failure_settles_owned_process_before_return(tmp_path, monkeypatch):
+    import tools.process as processes
+
+    create = asyncio.create_subprocess_exec
+    started = []
+
+    async def capture(*args, **kwargs):
+        child = await create(*args, **kwargs)
+        started.append(child)
+        return child
+
+    async def failed_reader(*args):
+        raise OSError("fixture reader failed")
+
+    monkeypatch.setattr(processes.asyncio, "create_subprocess_exec", capture)
+    monkeypatch.setattr(processes, "_read_limited", failed_reader)
+    try:
+        with pytest.raises(OSError, match="fixture reader failed"):
+            await run_process(
+                [sys.executable, "-c", "import time; time.sleep(15)"],
+                cwd=tmp_path,
+                timeout_seconds=5,
+                output_limit=100,
+            )
+        assert started and started[0].returncode is not None
+    finally:
+        for child in started:
+            if child.returncode is None:
+                await processes._stop_tree(child)
