@@ -356,6 +356,18 @@ async def test_run_command_pytest_on_fixture(workspace: Workspace, registry: Too
     assert result["success"] is False  # divide bug in fixture
 
 
+@pytest.mark.parametrize(
+    "argv", [["pytest", "test_a.py\r"], ["npm", "run", "test:run", "--", "a\rb"]]
+)
+async def test_run_command_rejects_carriage_return_before_dispatch(registry, argv, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("invalid argv reached executable lookup")
+
+    monkeypatch.setattr("tools.code.shutil.which", unexpected)
+    with pytest.raises(ToolError, match="single-line"):
+        await registry.invoke("run_command", {"argv": argv})
+
+
 async def test_run_command_rejects_disallowed_executable(registry: ToolRegistry) -> None:
     with pytest.raises(ToolError, match="not allowlisted"):
         await registry.invoke("run_command", {"argv": ["bash", "-c", "echo hi"]})

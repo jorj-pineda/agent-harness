@@ -732,7 +732,7 @@ def _validate_command_argv(argv: list[str]) -> None:
     if not argv:
         raise ToolError("argv must not be empty")
     for token in argv:
-        if not token or "\n" in token or "\x00" in token:
+        if not token or "\n" in token or "\r" in token or "\x00" in token:
             raise ToolError("argv tokens must be non-empty single-line strings")
 
     root = argv[0]

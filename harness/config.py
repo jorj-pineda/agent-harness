@@ -221,7 +221,9 @@ class Settings(BaseSettings):
     def validate_project_check(cls, value: list[str] | None) -> list[str] | None:
         if value is None:
             return None
-        if not value or any(not token or "\n" in token or "\x00" in token for token in value):
+        if not value or any(
+            not token or "\n" in token or "\r" in token or "\x00" in token for token in value
+        ):
             raise ValueError("Project check must be a non-empty single-line argv list")
         if not is_verification_command(value):
             raise ValueError(
