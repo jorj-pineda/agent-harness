@@ -511,7 +511,12 @@ class SessionStore:
         row = self._conn.execute(
             "SELECT record FROM tool_progress WHERE run_id = ?", (run_id,)
         ).fetchone()
-        return ToolProgress.model_validate_json(row[0]) if row else ToolProgress(run_id=run_id)
+        if row is None:
+            return ToolProgress(run_id=run_id)
+        progress = ToolProgress.model_validate_json(row[0])
+        if progress.run_id != run_id:
+            raise ValueError("Saved tool progress does not match its run")
+        return progress
 
     def record_budget_observation(self, run_id: str, event: BudgetObservation) -> None:
         """Commit before onward work; never append evidence to legacy/terminal runs."""
