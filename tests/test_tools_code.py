@@ -133,6 +133,29 @@ async def test_replace_text_returns_diff_and_refuses_stale_or_ambiguous_edits(
         )
 
 
+async def test_replace_diff_keeps_lf_coordinates_and_marks_unterminated_lines(tmp_path):
+    raw = "prefix\rold\u2028suffix".encode()
+    target = tmp_path / "a.py"
+    target.write_bytes(raw)
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    result = await reg.invoke(
+        "replace_text",
+        {
+            "path": "a.py",
+            "old_text": "old",
+            "new_text": "new",
+            "expected_sha256": hashlib.sha256(raw).hexdigest(),
+        },
+    )
+    assert result["diff"] == (
+        "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n"
+        "-prefix\rold\u2028suffix\n\\ No newline at end of file\n"
+        "+prefix\rnew\u2028suffix\n\\ No newline at end of file\n"
+    )
+    assert target.read_bytes() == "prefix\rnew\u2028suffix".encode()
+
+
 async def test_replace_text_mismatch_errors_say_how_to_fix_the_call(tmp_path: Path) -> None:
     target = tmp_path / "dedupe.py"
     source = "def dedupe(items):\n    return list(set(items))\n"

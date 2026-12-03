@@ -16,6 +16,7 @@ import stat
 import tempfile
 from collections.abc import Iterator, Mapping
 from fnmatch import fnmatch
+from io import StringIO
 from pathlib import Path
 from typing import Any, BinaryIO
 from uuid import uuid4
@@ -476,13 +477,15 @@ def build_code_tools(
         if encoded == raw:
             raise ToolError("Replacement would not change the file.")
 
+        diff_lines = difflib.unified_diff(
+            list(StringIO(before, newline="\n")),
+            list(StringIO(after, newline="\n")),
+            fromfile=f"a/{workspace.relative_str(target)}",
+            tofile=f"b/{workspace.relative_str(target)}",
+        )
         diff = "".join(
-            difflib.unified_diff(
-                before.splitlines(keepends=True),
-                after.splitlines(keepends=True),
-                fromfile=f"a/{workspace.relative_str(target)}",
-                tofile=f"b/{workspace.relative_str(target)}",
-            )
+            line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+            for line in diff_lines
         )
         # Replace atomically so a failed write leaves the existing file intact.
         temporary_path: str | None = None
