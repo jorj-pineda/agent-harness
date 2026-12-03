@@ -242,11 +242,12 @@ def _response_from_openai(
     for tc in message.tool_calls or []:
         if not isinstance(tc, ChatCompletionMessageFunctionToolCall):
             continue
-        raw_args = tc.function.arguments or "{}"
         try:
-            arguments = json.loads(raw_args)
-        except json.JSONDecodeError:
-            arguments = {"_raw": raw_args}
+            arguments = json.loads(tc.function.arguments)
+        except (TypeError, ValueError):
+            raise ProviderError("OpenAI tool arguments must be a JSON object") from None
+        if not isinstance(arguments, dict):
+            raise ProviderError("OpenAI tool arguments must be a JSON object")
         tool_calls.append(ToolCall(id=tc.id, name=tc.function.name, arguments=arguments))
 
     finish: FinishReason = _FINISH_REASON_MAP.get(choice.finish_reason or "", "error")
