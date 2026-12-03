@@ -289,6 +289,26 @@ async def test_replace_text_rejects_escape_non_utf8_and_noop(tmp_path: Path) -> 
         )
 
 
+async def test_invalid_utf8_replacement_preserves_existing_file_and_never_creates_temp(tmp_path):
+    target = tmp_path / "a.py"
+    raw = b"original"
+    target.write_bytes(raw)
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    with pytest.raises(ToolError, match="valid UTF-8 replacement text"):
+        await reg.invoke(
+            "replace_text",
+            {
+                "path": "a.py",
+                "old_text": "original",
+                "new_text": "\ud800",
+                "expected_sha256": hashlib.sha256(raw).hexdigest(),
+            },
+        )
+    assert target.read_bytes() == raw
+    assert list(tmp_path.iterdir()) == [target]
+
+
 async def test_list_dir_lists_fixture_files(registry: ToolRegistry) -> None:
     entries = await registry.invoke("list_dir", {"path": "."})
     names = {e["path"] for e in entries}
