@@ -66,6 +66,27 @@ def test_partial_patch_failed_and_stale_checks_are_retained_without_mutation():
     assert "arguments" not in packet.model_dump()
 
 
+def test_recovery_review_includes_superseded_passes_as_historical_evidence():
+    saved = record(
+        response(
+            verification_status="stale",
+            check_attempts=[
+                CheckRecord(
+                    argv=["pytest"], status="passed", relevant=True, superseded_by_edit=True
+                ),
+                CheckRecord(argv=["ruff"], status="passed", relevant=False),
+            ],
+        )
+    )
+    review = build_recovery_review(saved)
+    [check] = review.unresolved_checks
+    assert check.index == 0
+    assert check.status == "passed" and check.superseded_by_edit
+    assert review.unresolved_check_count == 1
+    assert review.omitted_unresolved_checks == 0
+    assert review.verification_status == "stale"
+
+
 def test_absent_response_preserves_unknown_not_empty_work():
     saved = record()
     saved.status = "interrupted"
