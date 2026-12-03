@@ -8,7 +8,7 @@ from harness.runtime import run_configured_turn
 from harness.state import Session
 from harness.transcript import inspect_transcript
 from memory import FactStore
-from providers.base import ChatMessage, ToolCall
+from providers.base import ChatMessage, ContinuationState, ToolCall
 from tools import ToolRegistry
 
 from .test_harness_loop import FakeProvider, _echo_tool, _response
@@ -73,6 +73,16 @@ def test_invalid_structure_reports_codes_without_payloads(messages, code):
     assert "fixture payload" not in report.model_dump_json()
     assert report.read_only is True
     assert "not permission to resume" in report.scope_note
+
+
+def test_review_checks_the_role_of_retained_continuation_state():
+    continuation = ContinuationState(format="openai-reasoning-content-v1", text="private state")
+    assistant = ChatMessage(role="assistant", continuation=continuation)
+    assert inspect_transcript([assistant]).status == "valid"
+    malformed = assistant.model_copy(update={"role": "user"})
+    review = inspect_transcript([malformed])
+    assert [issue.code for issue in review.issues] == ["continuation_on_non_assistant"]
+    assert "private state" not in review.model_dump_json()
 
 
 def test_diagnostics_are_bounded_with_full_count():
