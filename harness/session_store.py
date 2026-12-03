@@ -223,17 +223,21 @@ class SessionStore:
         return record
 
     def finish_file_revert(self, record: FileRevertRecord, outcome: FileRevertOutcome) -> None:
-        saved = self.get_file_revert(record.revert_id)
-        if saved is None or saved.status != "pending" or saved.request != record.request:
-            raise ValueError("Revert must be pending before recording its outcome.")
-        record.status = outcome.status
-        record.reason = outcome.reason
-        record.finished_at = datetime.now(UTC)
         with self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            saved = self.get_file_revert(record.revert_id)
+            if saved is None or saved.status != "pending" or saved.request != record.request:
+                raise ValueError("Revert must be pending before recording its outcome.")
+            saved.status = outcome.status
+            saved.reason = outcome.reason
+            saved.finished_at = datetime.now(UTC)
             self._conn.execute(
                 "UPDATE file_reverts SET record=? WHERE revert_id=?",
-                (record.model_dump_json(), record.revert_id),
+                (saved.model_dump_json(), saved.revert_id),
             )
+        record.status = saved.status
+        record.reason = saved.reason
+        record.finished_at = saved.finished_at
 
     def recover_file_reverts(self) -> None:
         rows = self._conn.execute("SELECT record FROM file_reverts").fetchall()
