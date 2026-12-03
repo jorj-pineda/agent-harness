@@ -49,3 +49,13 @@ def test_openapi_still_reachable(harness: Harness) -> None:
     resp = harness.client.get("/openapi.json")
     assert resp.status_code == 200
     assert resp.json()["info"]["title"] == "agent-harness"
+
+
+def test_saved_history_refuses_offsets_outside_sqlite_integer_range(harness: Harness) -> None:
+    for path in ("/sessions", "/runs", "/sessions/fixture/checkpoints"):
+        params = {"user_id": "dev", "offset": 2**63}
+        assert harness.client.get(path, params=params).status_code == 422
+    for path in ("/sessions", "/runs"):
+        response = harness.client.get(path, params={"user_id": "dev", "offset": 2**63 - 1})
+        assert response.status_code == 200
+        assert response.json() == []
