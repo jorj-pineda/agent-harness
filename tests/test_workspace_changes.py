@@ -86,7 +86,8 @@ def test_strict_snapshot_rejects_walk_errors(tmp_path: Path, monkeypatch):
         snapshot(tmp_path, ignore=(), strict=True)
 
 
-def test_strict_snapshot_stops_reading_a_file_that_grows(tmp_path: Path, monkeypatch):
+@pytest.mark.parametrize("strict", [False, True])
+def test_bounded_snapshot_stops_reading_a_file_that_grows(tmp_path: Path, monkeypatch, strict):
     import workspace.changes as changes
 
     path = tmp_path / "growing"
@@ -99,7 +100,7 @@ def test_strict_snapshot_stops_reading_a_file_that_grows(tmp_path: Path, monkeyp
 
     monkeypatch.setattr(changes, "_hash_file", grow)
     with pytest.raises(SnapshotLimitError, match="grew"):
-        snapshot(tmp_path, ignore=(), max_bytes=5, strict=True)
+        snapshot(tmp_path, ignore=(), max_bytes=5, strict=strict)
 
 
 def test_optional_modes_use_opened_regular_file_and_do_not_follow_links(tmp_path: Path):
