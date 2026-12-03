@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import math
 from collections.abc import Iterator
 from typing import Any
 
@@ -69,6 +70,12 @@ class ToolRegistry:
         effective_timeout = timeout if timeout is not None else tool.timeout_seconds
         if effective_timeout is None:
             effective_timeout = DEFAULT_INVOKE_TIMEOUT_S
+        if (
+            isinstance(effective_timeout, bool)
+            or not math.isfinite(effective_timeout)
+            or effective_timeout <= 0
+        ):
+            raise ToolError("Tool timeout must be finite and positive")
         try:
             async with asyncio.timeout(effective_timeout):
                 return await _execute_and_settle(tool, validated)
