@@ -495,6 +495,24 @@ async def test_embed_returns_vectors() -> None:
     assert vectors == [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
 
 
+@pytest.mark.parametrize(
+    "rows", [[[1]], [[1], [2, 3]], [[], []], [[True], [False]], [["private-marker"], [1]]]
+)
+async def test_invalid_ollama_embedding_batches_raise_provider_error(rows):
+    provider = OllamaProvider(
+        host="http://fake",
+        model="fixture",
+        embed_model="fixture",
+        transport=_chat_response({"embeddings": rows}),
+    )
+    try:
+        with pytest.raises(ProviderError, match="invalid vectors") as error:
+            await provider.embed(["first", "second"])
+        assert "private-marker" not in str(error.value)
+    finally:
+        await provider.aclose()
+
+
 async def test_embed_http_error_wraps_in_provider_error() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, json={"error": "boom"}, request=request)
