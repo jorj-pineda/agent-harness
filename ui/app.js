@@ -664,6 +664,7 @@ async function postTurn(request, reviewAfter) {
 }
 
 async function cancelTurn() {
+  if (els.cancelTurn.disabled || cancelRequested) return;
   cancelRequested = true;
   setBusy(busy);
   try {
@@ -676,9 +677,10 @@ async function cancelTurn() {
       body: JSON.stringify({ user_id: userId }),
     });
     const data = await resp.json();
-    if (!resp.ok) {
+    if (resp.status !== 202 || data?.status !== "requested" ||
+        typeof data.detail !== "string" || !data.detail.trim()) {
       cancelRequested = false;
-      addErrorMessage(`Cancellation not confirmed: ${data.detail}`);
+      addErrorMessage("Cancellation not confirmed. Inspect saved run state before starting new work.");
     } else if (uncertain) {
       addErrorMessage("Cancellation requested. Inspect saved session review after owned work settles.");
     }
