@@ -58,6 +58,23 @@ def test_invalid_compatible_configuration_fails_before_provider_creation(
         Settings(_env_file=None, **values)
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://fixture.example:other/v1",
+        "https://fixture.example:65536/v1",
+        "https://fixture.example:0/v1",
+        "https://@fixture.example/v1",
+        "https://fixture.example/v1?",
+        "https://fixture.example/v1#",
+        "https://fixture.example/v\n1",
+    ],
+)
+def test_compatible_endpoint_rejects_ambiguous_or_invalid_urls(url):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, openai_compatible_base_url=url, openai_compatible_model="fixture")
+
+
 def test_unconfigured_compatible_provider_is_unavailable() -> None:
     empty = Settings(_env_file=None, openai_compatible_base_url="", openai_compatible_model="")
     assert "openai_compatible" not in configured_provider_names(empty)
