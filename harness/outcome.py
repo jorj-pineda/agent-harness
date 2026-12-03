@@ -23,7 +23,7 @@ VERIFICATION_ROOT_COMMANDS = frozenset({"pytest", "ruff", "mypy"})
 
 def is_verification_command(argv: list[str]) -> bool:
     """True when argv is an allowlisted verification invocation."""
-    if not argv:
+    if not argv or any("\r" in token for token in argv):
         return False
     if any(
         arg in {"--version", "-V", "--help", "-h", "--collect-only", "--co"} for arg in argv[1:]
