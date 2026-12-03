@@ -98,12 +98,13 @@ async def run_process(
     assert process.stdout is not None and process.stderr is not None
     stdout_task = asyncio.create_task(_read_limited(process.stdout, output_limit))
     stderr_task = asyncio.create_task(_read_limited(process.stderr, output_limit))
+    deadline = asyncio.timeout(timeout_seconds)
     try:
-        async with asyncio.timeout(timeout_seconds):
+        async with deadline:
             exit_code, stdout_result, stderr_result = await asyncio.gather(
                 process.wait(), stdout_task, stderr_task
             )
-    except (TimeoutError, asyncio.CancelledError) as exc:
+    except (Exception, asyncio.CancelledError) as exc:
 
         async def cleanup() -> None:
             await _stop_tree(process)
@@ -118,7 +119,7 @@ async def run_process(
             except asyncio.CancelledError:
                 continue
         cleanup_task.result()
-        if isinstance(exc, TimeoutError):
+        if isinstance(exc, TimeoutError) and deadline.expired():
             raise ProcessTimeoutError(f"Command timed out after {timeout_seconds:g}s") from exc
         raise
     stdout, stdout_truncated = stdout_result
