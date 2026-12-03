@@ -562,7 +562,10 @@ class SessionStore:
             raise ValueError("Response run identity does not match")
         payload = None
         if session is not None:
-            if session.session_id != record.request.session_id:
+            if (
+                session.session_id != record.request.session_id
+                or session.user_id != record.request.user_id
+            ):
                 raise ValueError("Session run identity does not match")
             payload = self._archive_payload(
                 session,
