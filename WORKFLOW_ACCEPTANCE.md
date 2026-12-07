@@ -164,3 +164,15 @@ stored outcome with one GET and leaves later edits and the Git index intact.
 The fixture uses real loopback HTTP, a simulated DOM and storage, and a
 scripted provider. Eleven focused panel HTTP and API reversal tests passed.
 Rendered browser and release candidate acceptance remain open.
+
+If the panel loses the successful reversal response, it retains the request and
+shows delivery as unconfirmed. Explicit Check after restart reads the applied
+journal entry without sending another POST or changing the workspace.
+
+An explicit Retry after a lost response and restart sends the exact retained POST.
+The panel shows the existing journal outcome, disables further retry, and
+preserves edits made after the original reversal settled.
+
+After explicit Check displays the saved outcome, Forget clears the local
+reversal key and enables New Session. The panel sends no request when forgetting
+or reloading, and later workspace edits, source records and the journal survive.

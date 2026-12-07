@@ -33,6 +33,7 @@ class Node {
   focus() {}
 }
 const ids = new Map(), calls = [];
+let droppedReversalStatus;
 const get = id => {
   if (!ids.has(id)) ids.set(id, new Node('div'));
   return ids.get(id);
@@ -67,15 +68,55 @@ const context = vm.createContext({
       await response.text(); // Server acknowledged; hide only this delivery from the client.
       throw Error('fixture response delivery loss');
     }
+    if (data.scenario === 'lost_reversal_response' && action === 'reverse' && path.endsWith('/revert-file')) {
+      await response.text();
+      droppedReversalStatus = response.status;
+      throw Error('fixture reversal response delivery loss');
+    }
     return response;
   },
 });
 for (const name of ['app.js', 'recovery.js', 'recovery-submit.js']) {
   vm.runInContext(fs.readFileSync(root + '/' + name, 'utf8'), context);
 }
+async function waitForPanelIdle() {
+  const deadline = Date.now() + 5000;
+  while (vm.runInContext('busy', context) && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(vm.runInContext('busy', context), false);
+}
 (async () => {
   assert.equal(calls.length, 0, 'loading/restoring scripts must send nothing');
-  if (action === 'reverse-check') {
+  if (action === 'reverse-retry') {
+    const retained = storage.get(reversalKey);
+    assert(get('new-session').disabled);
+    assert(!get('retry-reversal').disabled);
+    await get('retry-reversal').fire('click');
+    await waitForPanelIdle();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].method, 'POST');
+    const result = get('reversal-results').textContent;
+    assert.match(result, /Saved reversal: applied/);
+    assert(result.includes(`Journal: ${data.revert_id};`));
+    assert(get('retry-reversal').disabled);
+    await get('retry-reversal').fire('click');
+    assert.equal(calls.length, 1, 'resolved outcome prevents another POST');
+    assert.equal(storage.get(reversalKey), retained);
+    console.log(JSON.stringify({ calls, retained }));
+    return;
+  }
+  if (action === 'reverse-reload-after-forget') {
+    assert(!storage.has(reversalKey));
+    assert.equal(storage.get('panel_user_id'), 'dev');
+    assert.equal(vm.runInContext('userId', context), 'dev');
+    assert(!get('new-session').disabled);
+    assert(get('check-reversal').disabled);
+    assert(get('retry-reversal').disabled);
+    console.log(JSON.stringify({ calls }));
+    return;
+  }
+  if (action === 'reverse-check-and-forget') {
     const retained = storage.get(reversalKey);
     const { request_id, user_id } = JSON.parse(retained);
     assert(get('new-session').disabled);
@@ -89,6 +130,18 @@ for (const name of ['app.js', 'recovery.js', 'recovery-submit.js']) {
     assert.match(get('reversal-results').textContent, new RegExp(`Saved reversal: ${status}`));
     assert(get('retry-reversal').disabled);
     assert.equal(storage.get(reversalKey), retained);
+    assert(get('new-session').disabled);
+    assert(!get('forget-reversal').disabled);
+    const expectedStorage = new Map(storage);
+    expectedStorage.delete(reversalKey);
+    await get('forget-reversal').fire('click');
+    assert.deepEqual(storage, expectedStorage);
+    assert.equal(calls.length, 1, 'forgetting sends no request');
+    assert(!storage.has(reversalKey));
+    assert(!get('new-session').disabled);
+    assert(get('check-reversal').disabled);
+    assert(get('retry-reversal').disabled);
+    fs.writeFileSync(statePath, JSON.stringify([...storage]));
     console.log(JSON.stringify({ calls, retained }));
     return;
   }
@@ -113,17 +166,18 @@ for (const name of ['app.js', 'recovery.js', 'recovery-submit.js']) {
       fs.chmodSync(data.target, 0o600);
     }
     await get('submit-reversal').fire('click');
-    const deadline = Date.now() + 5000;
-    while (vm.runInContext('busy', context) && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 10));
-    }
-    assert.equal(vm.runInContext('busy', context), false);
+    await waitForPanelIdle();
     assert.equal(calls.length, 2);
     assert.equal(calls[1].method, 'POST');
     const result = get('reversal-results').textContent;
     if (data.scenario === 'stale_reversal') {
       assert.match(result, /Saved reversal: rejected/);
       assert.match(result, /no reversal was applied/);
+    } else if (data.scenario === 'lost_reversal_response') {
+      assert.equal(droppedReversalStatus, 200);
+      assert.match(result, /Reversal delivery not confirmed/);
+      assert(!get('check-reversal').disabled);
+      assert(!get('retry-reversal').disabled);
     } else {
       assert.match(result, /Saved reversal: applied/);
     }
