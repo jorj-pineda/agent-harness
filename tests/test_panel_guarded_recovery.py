@@ -25,6 +25,7 @@ const {webcrypto}=require('node:crypto');
 const data=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));
 const root=process.argv[2],storage=new Map([['panel_user_id','dev']]);
 const key='panel_pending_recovery_v1';
+const reversalKey='panel_pending_reversal';
 const turnKey='panel_pending_request';
 class Node {
   constructor(tag) { this.tag=tag;this.children=[];this.events={};this.value='';this._text='';this.checked=false;
@@ -51,7 +52,7 @@ function boot(){
     localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>{if(writeFailure)throw Error('storage denied');storage.set(k,v);},removeItem:k=>storage.delete(k)},
     crypto:{subtle:webcrypto.subtle,randomUUID:()=>data.running.request.request_id},TextEncoder,AbortController,URLSearchParams,
     setTimeout,clearTimeout,window:{},
-    fetch:async(url,options={})=>{calls.push({url,options});assert(storage.has(key) || storage.has(turnKey),'intent must persist before network');
+    fetch:async(url,options={})=>{calls.push({url,options});assert(storage.has(key) || storage.has(reversalKey) || storage.has(turnKey),'intent must persist before network');
       if(typeof next==='function')return next(url,options);
       return{ok:true,text:async()=>JSON.stringify(next),json:async()=>clone(next)};
     },
@@ -144,6 +145,58 @@ const bypass=async panel=>{
   assert.equal(p.calls.length,0);await bypass(p);await clear(p);
   storage.set(key,retained);p=boot();storage.set(key,retained+' ');await p.get('retry-recovery').fire('click');
   assert.equal(p.calls.length,0);assert(p.context.recoverySubmitPanel.blocksWork());await clear(p);
+  // A present but invalid reversal record blocks edits until explicitly forgotten.
+  for (const raw of ['', 'null', 'false', '0', '""', '{broken']) {
+    storage.set(reversalKey,raw);
+    p=boot();
+    assert(p.get('new-session').disabled, JSON.stringify(raw));
+    assert(p.get('retry-reversal').disabled);
+    assert(p.get('check-reversal').disabled);
+    await p.get('retry-reversal').fire('click');
+    assert.equal(p.calls.length,0);
+    assert.equal(storage.get(reversalKey),raw);
+    await p.get('forget-reversal').fire('click');
+    assert(!storage.has(reversalKey));
+    assert(!p.get('new-session').disabled);
+    assert.equal(p.calls.length,0);
+  }
+  const reversal={user_id:'dev',run_id:'run',path:'a.py',request_id:'undo'};
+  const reversalRaw=JSON.stringify(reversal);
+  for (const changed of [null, reversalRaw+' ', JSON.stringify({...reversal,request_id:'other'})]) {
+    storage.set(reversalKey,reversalRaw);
+    p=boot();
+    assert(!p.get('retry-reversal').disabled);
+    if (changed===null) storage.delete(reversalKey);
+    else storage.set(reversalKey,changed);
+    await p.get('retry-reversal').fire('click');
+    assert.equal(p.calls.length,0);
+    assert.match(p.get('reversal-results').textContent,/storage changed or is unavailable/);
+    assert(p.get('new-session').disabled);
+    assert.equal(storage.get(reversalKey)??null,changed);
+  }
+  storage.delete(reversalKey);
+  // Check must confirm a journal identity before showing a successful outcome.
+  for (const revertId of [true, 42, {}, '   ', 'journal-1']) {
+    storage.set(reversalKey,reversalRaw);
+    p=boot();
+    next={revert_id:revertId,request:reversal,status:'applied'};
+    await p.get('check-reversal').fire('click');
+    assert.deepEqual(p.calls.map(call=>[call.url,call.options.method]),[
+      ['/file-reverts?user_id=dev&request_id=undo',undefined],
+    ]);
+    const result=p.get('reversal-results').textContent;
+    if (revertId==='journal-1') {
+      assert.match(result,/Saved reversal: applied/);
+      assert.match(result,/Journal: journal-1;/);
+    } else {
+      assert.match(result,/outcome unavailable or mismatched/);
+      assert(!result.includes('Saved reversal: applied'));
+    }
+    assert.equal(storage.get(reversalKey),reversalRaw);
+    assert(p.get('new-session').disabled);
+  }
+  storage.delete(reversalKey);
+
   const turn={user_id:'dev',session_id:'session-1',request_id:'turn-1',message:'Review this'};
   const savedTurn={run_id:'run-1',request:turn,status:'finished',response:null};
   storage.set(turnKey,JSON.stringify(turn));
