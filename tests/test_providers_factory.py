@@ -45,3 +45,18 @@ def test_unknown_chat_provider_raises() -> None:
 def test_unknown_embedder_raises() -> None:
     with pytest.raises(ValueError, match="Unknown embedder"):
         create_embedder("anthropic")
+
+
+def test_importing_providers_and_config_defers_heavy_sdks() -> None:
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, providers, harness.config, harness.providers\n"
+        "assert 'openai' not in sys.modules\n"
+        "assert 'anthropic' not in sys.modules\n"
+        "assert providers.compatible_transport_options('generic') == {}\n"
+        "assert 'openai' not in sys.modules\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr + proc.stdout
