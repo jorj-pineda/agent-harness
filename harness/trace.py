@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
@@ -25,9 +26,8 @@ from providers.base import (
 )
 
 from .context import (
+    MESSAGE_OVERHEAD_TOKENS,
     TokenBudget,
-    estimate_message_tokens,
-    estimate_tool_tokens,
     message_size_bytes,
 )
 from .outcome_types import CompletionStatus
@@ -58,18 +58,30 @@ class PromptFootprint(BaseModel):
 def prompt_footprint(
     messages: list[ChatMessage], tools: list[ToolSpec], budget: TokenBudget
 ) -> PromptFootprint:
-    message_tokens = estimate_message_tokens(messages, bytes_per_token=budget.bytes_per_token)
-    tool_tokens = estimate_tool_tokens(tools, bytes_per_token=budget.bytes_per_token)
+    sizes = [message_size_bytes(message) for message in messages]
+    message_tokens = math.ceil(sum(sizes) / budget.bytes_per_token) + MESSAGE_OVERHEAD_TOKENS * len(
+        messages
+    )
+    tool_tokens = budget.tool_tokens(tools)
     heuristic = message_tokens + tool_tokens
-    estimated = budget.estimate_prompt(messages, tools)
+    if budget._anchor_tokens is None:
+        estimated = heuristic
+    else:
+        tail = sizes[budget._anchor_count :]
+        anchored = (
+            budget._anchor_tokens
+            + math.ceil(sum(tail) / budget.bytes_per_token)
+            + MESSAGE_OVERHEAD_TOKENS * len(tail)
+        )
+        estimated = max(heuristic, anchored)
     rows = [
         MessageFootprint(
             message_index=index,
             role=message.role,
             tool_name=message.tool_name,
-            payload_bytes=message_size_bytes(message),
+            payload_bytes=size,
         )
-        for index, message in enumerate(messages)
+        for index, (message, size) in enumerate(zip(messages, sizes, strict=True))
     ]
     rows.sort(key=lambda row: (-row.payload_bytes, row.message_index))
     return PromptFootprint(
