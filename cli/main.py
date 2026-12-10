@@ -12,11 +12,12 @@ import json
 import math
 import os
 import re
+import shlex
 import stat
 import sys
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import typer
 
@@ -29,13 +30,87 @@ app = typer.Typer(
 )
 
 
+_MODEL_ENV_BY_PROVIDER = {
+    "ollama": "OLLAMA_MODEL",
+    "anthropic": "ANTHROPIC_MODEL",
+    "openai": "OPENAI_MODEL",
+    "openai_compatible": "OPENAI_COMPATIBLE_MODEL",
+}
+
+
+def _resolve_workspace_arg(workspace: str | None) -> str | None:
+    if workspace is None:
+        return None
+    path = Path(workspace)
+    return str(path.resolve()) if not path.is_absolute() else workspace
+
+
 @app.command()
 def serve(
-    host: str = typer.Option("127.0.0.1", "--host", help="Bind host."),
-    port: int = typer.Option(8000, "--port", help="Bind port."),
-    reload: bool = typer.Option(False, "--reload/--no-reload", help="Hot-reload on changes."),
+    host: Annotated[str, typer.Option("--host", help="Bind host.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port", help="Bind port.")] = 8000,
+    reload: Annotated[
+        bool, typer.Option("--reload/--no-reload", help="Hot-reload on changes.")
+    ] = False,
+    provider: Annotated[
+        str | None,
+        typer.Option(
+            "--provider",
+            help="Default provider: ollama | anthropic | openai | openai_compatible.",
+        ),
+    ] = None,
+    model: Annotated[
+        str | None, typer.Option("--model", help="Model name for the selected provider.")
+    ] = None,
+    workspace: Annotated[
+        str | None,
+        typer.Option("--workspace", help="Default workspace directory (relative paths resolved)."),
+    ] = None,
+    check: Annotated[
+        str | None,
+        typer.Option(
+            "--check",
+            help="Verification command (e.g. 'pytest -q'), enabling verification before finish.",
+        ),
+    ] = None,
+    prompt_profile: Annotated[
+        str | None,
+        typer.Option("--prompt-profile", help="Coding prompt profile: legacy | compact | direct."),
+    ] = None,
+    toolset: Annotated[
+        str | None,
+        typer.Option(
+            "--toolset",
+            help="Coding toolset: full | whole_file | no_plan | no_plan_check | whole_file_check.",
+        ),
+    ] = None,
 ) -> None:
     """Start the FastAPI server (uvicorn wrapper)."""
+    if provider is not None:
+        os.environ["DEFAULT_PROVIDER"] = provider
+    if model is not None:
+        active_provider = provider or os.environ.get("DEFAULT_PROVIDER", "ollama")
+        model_env = _MODEL_ENV_BY_PROVIDER.get(active_provider)
+        if model_env is None:
+            typer.echo(f"Error: unknown provider {active_provider!r} for --model", err=True)
+            raise typer.Exit(code=2)
+        os.environ[model_env] = model
+    if workspace is not None:
+        resolved_workspace = _resolve_workspace_arg(workspace)
+        assert resolved_workspace is not None
+        os.environ["DEFAULT_WORKSPACE_ROOT"] = resolved_workspace
+    if check is not None:
+        argv = json.loads(check) if check.lstrip().startswith("[") else shlex.split(check)
+        if not isinstance(argv, list) or not argv or not all(isinstance(t, str) for t in argv):
+            typer.echo("Error: --check must be a non-empty command string or JSON array", err=True)
+            raise typer.Exit(code=2)
+        os.environ["PROJECT_CHECK_ARGV"] = json.dumps(argv)
+        os.environ["REQUIRE_VERIFICATION_BEFORE_FINISH"] = "true"
+    if prompt_profile is not None:
+        os.environ["CODING_PROMPT_PROFILE"] = prompt_profile
+    if toolset is not None:
+        os.environ["CODING_TOOLSET"] = toolset
+
     import uvicorn  # late import so --help works without spinning up uvicorn
 
     # Open requests can await app-owned work. Bound HTTP draining so lifespan
@@ -79,7 +154,9 @@ def chat(
         help="Restrict model tools to file inspection and memory recall.",
     ),
     workspace: str | None = typer.Option(
-        None, "--workspace", help="Absolute path to repo root (sets workspace_root on session)."
+        None,
+        "--workspace",
+        help="Path to repo root (relative paths are resolved to absolute paths).",
     ),
     provider: str | None = typer.Option(
         None,
@@ -102,7 +179,7 @@ def chat(
             options["checkpoint_turns"] = True
         if inspection_only:
             options["inspection_only"] = True
-        session_id = client.create_session(user_id, workspace, **options)
+        session_id = client.create_session(user_id, _resolve_workspace_arg(workspace), **options)
     except Exception as exc:
         typer.echo(f"Error: could not create session — {exc}", err=True)
         raise typer.Exit(code=1) from exc

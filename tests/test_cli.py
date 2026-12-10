@@ -51,6 +51,62 @@ def test_serve_reload_flag() -> None:
     )
 
 
+def test_serve_config_flags_set_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    import os
+
+    keys = (
+        "DEFAULT_PROVIDER",
+        "OLLAMA_MODEL",
+        "DEFAULT_WORKSPACE_ROOT",
+        "PROJECT_CHECK_ARGV",
+        "REQUIRE_VERIFICATION_BEFORE_FINISH",
+        "CODING_PROMPT_PROFILE",
+        "CODING_TOOLSET",
+    )
+    for key in keys:
+        monkeypatch.setenv(key, "")
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.chdir(tmp_path)
+    with patch("uvicorn.run") as mock_run:
+        result = runner.invoke(
+            app,
+            [
+                "serve",
+                "--provider",
+                "ollama",
+                "--model",
+                "gemma4:12b",
+                "--workspace",
+                ".",
+                "--check",
+                "python -m pytest -q",
+                "--prompt-profile",
+                "direct",
+                "--toolset",
+                "whole_file",
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    mock_run.assert_called_once()
+    assert os.environ["DEFAULT_PROVIDER"] == "ollama"
+    assert os.environ["OLLAMA_MODEL"] == "gemma4:12b"
+    assert os.environ["DEFAULT_WORKSPACE_ROOT"] == str(tmp_path.resolve())
+    assert os.environ["PROJECT_CHECK_ARGV"] == '["python", "-m", "pytest", "-q"]'
+    assert os.environ["REQUIRE_VERIFICATION_BEFORE_FINISH"] == "true"
+    assert os.environ["CODING_PROMPT_PROFILE"] == "direct"
+    assert os.environ["CODING_TOOLSET"] == "whole_file"
+
+
+def test_chat_resolves_relative_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    monkeypatch.chdir(tmp_path)
+    mock_client = MagicMock(spec=AgentClient)
+    mock_client.create_session.return_value = "sess-rel"
+    with patch("cli.main.AgentClient", return_value=mock_client):
+        result = runner.invoke(app, ["chat", "--workspace", "."], input="/quit\n")
+    assert result.exit_code == 0, result.output
+    mock_client.create_session.assert_called_once_with("cli-user", str(tmp_path.resolve()))
+
+
 # ---------------------------------------------------------------------------
 # chat — success paths
 # ---------------------------------------------------------------------------
