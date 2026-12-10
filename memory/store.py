@@ -150,6 +150,9 @@ class FactStore:
     def __init__(self, db_path: str | Path) -> None:
         self._path = Path(db_path)
         self._conn: sqlite3.Connection = open_rw(self._path)
+        self._conn.execute("PRAGMA journal_mode = WAL")
+        self._conn.execute("PRAGMA synchronous = NORMAL")
+        self._conn.execute("PRAGMA busy_timeout = 5000")
         try:
             init_schema(self._conn, MEMORY_SCHEMA_PATH)
             # Serialize this additive migration across concurrent constructors.

@@ -213,3 +213,25 @@ def test_legacy_payloads_have_unknown_profiles(tmp_path: Path):
         store._write_archive(archive.session, json.dumps(payload))
         store._conn.commit()
         assert store.get(archive.session.session_id).responses[0].execution_profile is None
+
+
+def test_session_store_and_fact_store_enable_wal_and_indexes(tmp_path: Path):
+    from memory import FactStore
+
+    with closing(SessionStore(tmp_path / "sessions.db")) as store:
+        mode = store._conn.execute("PRAGMA journal_mode").fetchone()[0]
+        assert str(mode).lower() == "wal"
+        indexes = {
+            row[0]
+            for row in store._conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")
+        }
+        assert {
+            "idx_sessions_user_created",
+            "idx_runs_user_created",
+            "idx_runs_session_created",
+            "idx_runs_status_created",
+            "idx_checkpoints_session",
+        } <= indexes
+    with FactStore(tmp_path / "memory.db") as facts:
+        mode = facts._conn.execute("PRAGMA journal_mode").fetchone()[0]
+        assert str(mode).lower() == "wal"
