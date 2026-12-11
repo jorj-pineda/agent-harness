@@ -1,6 +1,7 @@
 """Durable metadata survives interrupted/failed tools without enabling replay."""
 
 import json
+import sqlite3
 import subprocess
 import sys
 import time
@@ -258,3 +259,28 @@ def test_active_empty_journal_and_legacy_coverage_are_distinct(tmp_path):
             client.get(f"/runs/{record['run_id']}/tool-progress", params={"user_id": "dev"}).json()
             == progress
         )
+
+
+def test_progress_refuses_misidentified_stored_journal(tmp_path):
+    provider = ScriptedProvider()
+    provider.script(make_response(content="Done"))
+    with TestClient(make_app(tmp_path, provider)) as client:
+        sid = client.post("/sessions", json={"user_id": "dev"}).json()["session_id"]
+        run = client.post(
+            "/chat",
+            json={"user_id": "dev", "session_id": sid, "message": "Review", "request_id": "one"},
+        ).json()
+        run_id = run["run_id"]
+        endpoint = f"/runs/{run_id}/tool-progress"
+        before = client.get(endpoint, params={"user_id": "dev"}).json()
+        assert before["run_id"] == run_id
+        db_path = client.app.state.components.session_store.path
+        with sqlite3.connect(db_path) as db:
+            db.execute(
+                "UPDATE tool_progress SET record=? WHERE run_id=?",
+                (json.dumps(before | {"run_id": "other-run-marker"}), run_id),
+            )
+        response = client.get(endpoint, params={"user_id": "dev"})
+        assert response.status_code == 503
+        assert "other-run-marker" not in response.text
+        assert len(provider.calls) == 1
