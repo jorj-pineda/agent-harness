@@ -257,6 +257,12 @@ def test_malformed_hits_are_skipped_without_crashing() -> None:
         "not-a-dict",
         {"score": 0.9},  # missing chunk_id
         {"chunk_id": "bare"},  # missing score
+        {"chunk_id": None, "score": 0.9},
+        {"chunk_id": "nan", "score": math.nan},
+        {"chunk_id": "inf", "score": math.inf},
+        {"chunk_id": "bool", "score": True},
+        {"chunk_id": "text", "score": "0.9"},
+        {"chunk_id": "beyond-float", "score": 10**400},
         _hit("ok", 0.8),
     ]
 
