@@ -49,8 +49,27 @@ class FileDiff:
     reason: str | None = None
 
 
-def _ignored(name: str, patterns: Iterable[str]) -> bool:
-    return any(fnmatch(name, pattern) for pattern in patterns)
+_DEFAULT_IGNORE_SET = frozenset(DEFAULT_IGNORE_GLOBS)
+_GLOB_CHARS = frozenset("*?[")
+
+
+def _compile_ignore(patterns: Iterable[str]) -> tuple[frozenset[str], tuple[str, ...]]:
+    literals: list[str] = []
+    globs: list[str] = []
+    for pattern in patterns:
+        if any(ch in _GLOB_CHARS for ch in pattern):
+            globs.append(pattern)
+        else:
+            literals.append(pattern)
+    return frozenset(literals), tuple(globs)
+
+
+def _is_ignored(name: str, literals: frozenset[str], globs: tuple[str, ...]) -> bool:
+    return name in literals or any(fnmatch(name, pattern) for pattern in globs)
+
+
+def _is_env_relative(relative: str) -> bool:
+    return any(part == ".env" or part.startswith(".env.") for part in relative.split("/"))
 
 
 def _hash_file(
@@ -121,18 +140,23 @@ def snapshot(
         if strict:
             raise error
 
-    patterns = tuple(ignore)
+    ignore_literals, ignore_globs = _compile_ignore(ignore)
+    has_nofollow = hasattr(os, "O_NOFOLLOW")
+    root_str = os.fspath(root)
     fingerprints: dict[str, str] = {}
     total_bytes = 0
-    for directory, dirs, files in os.walk(root, followlinks=False, onerror=walk_error):
-        parent = Path(directory)
-        if ignored_entries is not None and parent == root:
-            for name in sorted(set(dirs + files) & set(DEFAULT_IGNORE_GLOBS)):
-                if not _ignored(name, patterns):
+    for directory, dirs, files in os.walk(root_str, followlinks=False, onerror=walk_error):
+        is_root = directory == root_str
+        rel_prefix = (
+            "" if is_root else os.path.relpath(directory, root_str).replace(os.sep, "/") + "/"
+        )
+        if ignored_entries is not None and is_root:
+            for name in sorted(_DEFAULT_IGNORE_SET.intersection((*dirs, *files))):
+                if not _is_ignored(name, ignore_literals, ignore_globs):
                     continue
                 # Fixed names keep this extra work bounded. lstat never follows links,
                 # and failure must not become a claim of unchanged metadata.
-                info = (parent / name).lstat()
+                info = (root / name).lstat()
                 metadata = (
                     info.st_dev,
                     info.st_ino,
@@ -145,48 +169,49 @@ def snapshot(
                 ignored_entries[name] = hashlib.sha256(
                     json.dumps(metadata, separators=(",", ":")).encode()
                 ).hexdigest()
-        dirs[:] = sorted(name for name in dirs if not _ignored(name, patterns))
-        entries = [name for name in dirs if (parent / name).is_symlink()]
-        entries += [name for name in files if not _ignored(name, patterns)]
+        dirs[:] = sorted(
+            name for name in dirs if not _is_ignored(name, ignore_literals, ignore_globs)
+        )
+        entries = [name for name in dirs if os.path.islink(os.path.join(directory, name))]
+        entries += [name for name in files if not _is_ignored(name, ignore_literals, ignore_globs)]
         for name in sorted(entries):
-            path = parent / name
-            relative = path.relative_to(root).as_posix()
+            full_path = os.path.join(directory, name)
+            relative = f"{rel_prefix}{name}"
             if max_files and len(fingerprints) >= max_files:
                 raise SnapshotLimitError(f"Workspace has more than {max_files} tracked files")
-            if path.is_symlink():
-                fingerprints[relative] = f"symlink:{os.readlink(path)}"
-                if text_capture is not None:
-                    text_capture.omitted[relative] = "Symlink content is not captured"
-                continue
             try:
-                stat = path.stat()
+                entry_stat = os.lstat(full_path)
             except FileNotFoundError:
                 if strict:
                     raise
                 continue
-            if not path.is_file():
+            if stat_module.S_ISLNK(entry_stat.st_mode):
+                fingerprints[relative] = f"symlink:{os.readlink(full_path)}"
+                if text_capture is not None:
+                    text_capture.omitted[relative] = "Symlink content is not captured"
+                continue
+            if not stat_module.S_ISREG(entry_stat.st_mode):
                 if strict:
                     raise OSError("Workspace contains an unsupported file type")
                 continue
-            total_bytes += stat.st_size
+            total_bytes += entry_stat.st_size
             if max_bytes and total_bytes > max_bytes:
                 raise SnapshotLimitError(f"Workspace has more than {max_bytes} tracked bytes")
             try:
                 limit: int | None = None
                 if text_capture is not None:
-                    if any(
-                        _ignored(part, (".env", ".env.*")) for part in path.relative_to(root).parts
-                    ):
+                    if _is_env_relative(relative):
                         text_capture.omitted[relative] = "Environment file content is not captured"
-                    elif not hasattr(os, "O_NOFOLLOW"):
+                    elif not has_nofollow:
                         text_capture.omitted[relative] = "Safe text capture unavailable on this OS"
                     else:
                         limit = min(
                             text_capture.max_file_bytes,
                             text_capture.max_bytes - text_capture.bytes_used,
                         )
+                path = Path(full_path)
                 fingerprint, content, mode = (
-                    _hash_file(path, limit, max_read_bytes=stat.st_size)
+                    _hash_file(path, limit, max_read_bytes=entry_stat.st_size)
                     if strict
                     else _hash_file(path, limit)
                 )
@@ -213,7 +238,7 @@ def snapshot(
             except OSError:
                 if strict:
                     raise
-                fingerprints[relative] = f"unreadable:{stat.st_size}:{stat.st_mtime_ns}"
+                fingerprints[relative] = f"unreadable:{entry_stat.st_size}:{entry_stat.st_mtime_ns}"
                 if text_capture is not None:
                     text_capture.omitted[relative] = "File content could not be read safely"
     return fingerprints
