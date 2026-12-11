@@ -15,6 +15,7 @@ import stat as stat_module
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
+from io import StringIO
 from pathlib import Path
 
 from .core import DEFAULT_IGNORE_GLOBS, WorkspaceError
@@ -259,8 +260,8 @@ def review_diffs(
         parts: list[str] = []
         size = 0
         for line in difflib.unified_diff(
-            old.splitlines(keepends=True),
-            new.splitlines(keepends=True),
+            list(StringIO(old, newline="\n")),
+            list(StringIO(new, newline="\n")),
             fromfile=labels[0],
             tofile=labels[1],
         ):
