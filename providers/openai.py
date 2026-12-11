@@ -20,6 +20,7 @@ from openai import APIError, AsyncOpenAI
 from openai.types.chat import ChatCompletion, ChatCompletionMessageFunctionToolCall
 from pydantic import ValidationError
 
+from . import compatible_transport_options as compatible_transport_options
 from .base import (
     ChatMessage,
     ChatProvider,
@@ -32,25 +33,6 @@ from .base import (
     ToolSpec,
     reject_unsupported_continuation,
 )
-
-
-def compatible_transport_options(
-    transport: str, *, replay_reasoning_content: bool = False
-) -> dict[str, Any]:
-    """Only public configured options; never keys or per-conversation values."""
-    if transport not in {"generic", "opencode_go"}:
-        raise ValueError("Unknown compatible transport")
-    options: dict[str, Any] = {}
-    if transport == "opencode_go":
-        options = {
-            "default_headers": {"User-Agent": "agent-harness/0.1"},
-            "conversation_header": "x-opencode-session",
-            "max_retries": 0,
-        }
-    if replay_reasoning_content:
-        options["replay_reasoning_content"] = True
-    return options
-
 
 _FINISH_REASON_MAP: dict[str, FinishReason] = {
     "stop": "stop",
