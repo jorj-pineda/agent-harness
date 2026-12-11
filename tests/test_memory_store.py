@@ -516,3 +516,12 @@ def test_workspace_namespace_requires_canonical_absolute_path(store: FactStore, 
     with pytest.raises(ValueError, match="canonical absolute"):
         store.add("alice", "note", workspace_root=root)
     assert store.list("alice") == []
+
+
+def test_memory_scope_rejects_null_path_without_adding_or_exposing_notes(store: FactStore) -> None:
+    bad_scope = "/repo\x00fixture"
+    with pytest.raises(ValueError, match="canonical absolute path"):
+        store.add("dev", "not saved", workspace_root=bad_scope)
+    with pytest.raises(ValueError, match="canonical absolute path"):
+        store.list("dev", workspace_root=bad_scope, namespace="workspace")
+    assert store.list("dev") == []
