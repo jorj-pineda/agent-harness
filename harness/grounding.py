@@ -137,11 +137,16 @@ class Grounder:
                 yield from self._hits_from_grep(call.result)
 
     def _hits_from_read_file(self, result: Any) -> Iterable[dict[str, Any]]:
-        if not isinstance(result, dict) or "path" not in result:
+        if not isinstance(result, dict):
             return
-        path = str(result["path"])
-        start = int(result.get("start_line", 1))
-        end = int(result.get("end_line", start))
+        path = result.get("path")
+        start, end = result.get("start_line"), result.get("end_line")
+        if (
+            not isinstance(path, str)
+            or not path
+            or (type(start) is not int or type(end) is not int or not 1 <= start <= end)
+        ):
+            return
         snippet = result.get("content")
         snippet_str = snippet if isinstance(snippet, str) else None
         citation = CodeCitation(
