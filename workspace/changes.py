@@ -187,7 +187,7 @@ def snapshot(
                         )
                 fingerprint, content, mode = (
                     _hash_file(path, limit, max_read_bytes=stat.st_size)
-                    if strict
+                    if strict or max_bytes
                     else _hash_file(path, limit)
                 )
                 fingerprints[relative] = fingerprint
