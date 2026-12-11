@@ -68,42 +68,71 @@ class SessionStore:
         self.path = path.resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(path)
-        self._conn.execute(
-            "CREATE TABLE IF NOT EXISTS sessions ("
-            "session_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, "
-            "created_at TEXT NOT NULL, archive TEXT NOT NULL)"
+        self._conn.execute("PRAGMA journal_mode = WAL")
+        self._conn.execute("PRAGMA synchronous = NORMAL")
+        self._conn.execute("PRAGMA busy_timeout = 5000")
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS sessions (
+                session_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                archive TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_sessions_user_created
+                ON sessions(user_id, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS runs (
+                run_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                request_id TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                record TEXT NOT NULL,
+                UNIQUE(user_id, request_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_runs_user_created
+                ON runs(user_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_runs_session_created
+                ON runs(session_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_runs_status_created
+                ON runs(status, created_at);
+
+            CREATE TABLE IF NOT EXISTS workspace_reviews (
+                session_id TEXT PRIMARY KEY,
+                record TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS tool_progress (
+                run_id TEXT PRIMARY KEY,
+                record TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS file_reverts (
+                revert_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                request_id TEXT NOT NULL,
+                record TEXT NOT NULL,
+                UNIQUE(user_id, request_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS checkpoints (
+                checkpoint_id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                record TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_checkpoints_session
+                ON checkpoints(session_id);
+
+            CREATE TABLE IF NOT EXISTS checkpoint_files (
+                checkpoint_id TEXT NOT NULL,
+                path TEXT NOT NULL,
+                content BLOB NOT NULL,
+                PRIMARY KEY(checkpoint_id, path)
+            );
+            """
         )
-        self._conn.execute(
-            "CREATE TABLE IF NOT EXISTS runs ("
-            "run_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, request_id TEXT NOT NULL, "
-            "session_id TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, "
-            "record TEXT NOT NULL, UNIQUE(user_id, request_id))"
-        )
-        self._conn.execute(
-            "CREATE TABLE IF NOT EXISTS workspace_reviews ("
-            "session_id TEXT PRIMARY KEY, record TEXT NOT NULL)"
-        )
-        self._conn.execute(
-            "CREATE TABLE IF NOT EXISTS tool_progress ("
-            "run_id TEXT PRIMARY KEY, record TEXT NOT NULL)"
-        )
-        self._conn.commit()
-        self._conn.execute(
-            "CREATE TABLE IF NOT EXISTS file_reverts ("
-            "revert_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, request_id TEXT NOT NULL, "
-            "record TEXT NOT NULL, UNIQUE(user_id, request_id))"
-        )
-        self._conn.commit()
-        self._conn.execute(
-            "CREATE TABLE IF NOT EXISTS checkpoints ("
-            "checkpoint_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, record TEXT NOT NULL)"
-        )
-        self._conn.execute(
-            "CREATE TABLE IF NOT EXISTS checkpoint_files ("
-            "checkpoint_id TEXT NOT NULL, path TEXT NOT NULL, content BLOB NOT NULL, "
-            "PRIMARY KEY(checkpoint_id, path))"
-        )
-        self._conn.commit()
 
     def save_checkpoint(self, captured: CapturedCheckpoint) -> None:
         if captured.record.kind != "manual" or captured.record.run_id is not None:
