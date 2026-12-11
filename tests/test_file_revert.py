@@ -1,11 +1,14 @@
 import os
+import sqlite3
 import stat
+from contextlib import closing
 
 import pytest
 from pydantic import ValidationError
 
 from harness.checkpoints import capture_checkpoint
-from harness.reverts import FileRevertInput, revert_file
+from harness.reverts import FileRevertInput, FileRevertOutcome, revert_file
+from harness.session_store import SessionStore
 
 
 def pair(root):
@@ -117,3 +120,26 @@ def test_parent_symlink_never_leads_revert_into_external_directory(tmp_path):
     outcome = revert_file(before.record, after.record, "sub/a", before.contents["sub/a"])
     assert outcome.status != "applied"
     assert (outside / "a").read_bytes() == b"outside user work"
+
+
+def test_revert_outcome_is_published_only_after_journal_commit(tmp_path):
+    path = tmp_path / "sessions.db"
+    with closing(SessionStore(path)) as store:
+        request = FileRevertInput(run_id="r1", user_id="dev", path="a.py", request_id="one")
+        record = store.create_file_revert(request, "before", "after")
+        outcome = FileRevertOutcome("applied", "Fixture outcome")
+        with sqlite3.connect(path) as conn:
+            conn.execute(
+                "CREATE TRIGGER deny_revert_update BEFORE UPDATE ON file_reverts "
+                "BEGIN SELECT RAISE(ABORT, 'fixture denial'); END"
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            store.finish_file_revert(record, outcome)
+        assert record.status == "pending"
+        assert record.reason is None and record.finished_at is None
+        assert store.get_file_revert(record.revert_id) == record
+        with sqlite3.connect(path) as conn:
+            conn.execute("DROP TRIGGER deny_revert_update")
+        store.finish_file_revert(record, outcome)
+        assert record.status == "applied"
+        assert store.get_file_revert(record.revert_id) == record
