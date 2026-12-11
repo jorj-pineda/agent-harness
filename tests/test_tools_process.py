@@ -73,6 +73,22 @@ async def test_timeout_or_cancellation_kills_child_processes(
     assert not marker.exists()
 
 
+@pytest.mark.parametrize(
+    "deadline_seconds,limit", [(0, 4), (float("nan"), 4), (True, 4), (1, -1), (1, True)]
+)
+async def test_invalid_execution_limits_refuse_before_spawn(
+    tmp_path, monkeypatch, deadline_seconds, limit
+):
+    async def unexpected(*args, **kwargs):
+        pytest.fail("invalid bounds reached subprocess creation")
+
+    monkeypatch.setattr("tools.process.asyncio.create_subprocess_exec", unexpected)
+    with pytest.raises(ValueError, match="Process"):
+        await run_process(
+            ["fixture"], cwd=tmp_path, timeout_seconds=deadline_seconds, output_limit=limit
+        )
+
+
 def test_command_environment_requires_explicit_extra_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "secret")
     assert "ANTHROPIC_API_KEY" not in command_environment()

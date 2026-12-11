@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import signal
 from collections.abc import Mapping, Sequence
@@ -87,6 +88,14 @@ async def run_process(
     Executable paths and platform-required variables remain the caller's responsibility.
     This selects child environment only; it is not process isolation.
     """
+    if (
+        isinstance(timeout_seconds, bool)
+        or not math.isfinite(timeout_seconds)
+        or timeout_seconds <= 0
+    ):
+        raise ValueError("Process timeout must be finite and positive")
+    if type(output_limit) is not int or output_limit < 0:
+        raise ValueError("Process output limit must be a nonnegative integer")
     process = await asyncio.create_subprocess_exec(
         *argv,
         cwd=str(cwd),
