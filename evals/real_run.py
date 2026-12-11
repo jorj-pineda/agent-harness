@@ -22,15 +22,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
-
-if TYPE_CHECKING:
-    from evals.fresh_visible_runner import FreshLedger
-    from evals.fresh_visible_workspaces import FreshCellWorkspace
-    from evals.public_admission import PublicCellWorkspace
-    from evals.public_feedback_runner import FeedbackLedger
-    from evals.public_feedback_workspaces import FeedbackCellWorkspace
-    from evals.public_runner import PublicLedger
+from typing import Any, Literal, TypedDict
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
@@ -583,10 +575,6 @@ async def run_task(
     settings: Settings,
     mode: Mode,
     attempt: int = 1,
-    prepared_directory: Path | None = None,
-    public_cell: PublicCellWorkspace | None = None,
-    feedback_cell: FeedbackCellWorkspace | None = None,
-    fresh_cell: FreshCellWorkspace | None = None,
     command_env: Mapping[str, str] | None = None,
 ) -> RealTaskResult:
     selected_env = _task_command_environment(command_env)
@@ -595,66 +583,9 @@ async def run_task(
     )
     turn_trace: list[TurnTraceRecord] = []
     profiles: list[ExecutionProfile] = []
-    from evals.public_admission import PublicPilotDriftError, PublicTaskGuard
-
-    if (
-        sum(
-            value is not None
-            for value in (prepared_directory, public_cell, feedback_cell, fresh_cell)
-        )
-        > 1
-    ):
-        raise ValueError("Select only one prepared workspace policy")
-    public_guard = (
-        PublicTaskGuard(task, public_cell, mode=mode, attempt=attempt, settings=settings)
-        if public_cell is not None
-        else None
-    )
-    if feedback_cell is not None:
-        from evals.public_feedback_workspaces import FeedbackTaskGuard
-
-        public_guard = FeedbackTaskGuard(
-            task, feedback_cell, mode=mode, attempt=attempt, settings=settings
-        )
-    if fresh_cell is not None:
-        from evals.fresh_visible_workspaces import FreshTaskGuard
-
-        public_guard = FreshTaskGuard(
-            task, fresh_cell, mode=mode, attempt=attempt, settings=settings
-        )
     guard = _heldout_guard(task, execution=True)
-    observed = ObservedProvider(
-        provider, before_chat=public_guard if public_guard is not None else guard
-    )
-    if fresh_cell is not None:
-        from evals.fresh_visible_workspaces import admit_fresh_cell
-
-        workspace_context = admit_fresh_cell(fresh_cell.directory, ordinal=fresh_cell.ordinal)
-    elif feedback_cell is not None:
-        from evals.public_feedback_workspaces import admit_feedback_cell
-
-        workspace_context = admit_feedback_cell(
-            feedback_cell.directory, ordinal=feedback_cell.ordinal
-        )
-    elif public_cell is not None:
-        from evals.public_workspaces import admit_public_cell
-
-        workspace_context = admit_public_cell(public_cell.directory, ordinal=public_cell.ordinal)
-    elif prepared_directory is not None:
-        if guard is None:
-            raise HeldoutDriftError("Prepared execution requires a registered held-out task")
-        from evals.heldout_workspaces import admit_prepared
-
-        workspace_context = admit_prepared(prepared_directory, task_id=task.id)
-    else:
-        workspace_context = disposable_workspace(task.fixture)
-    with workspace_context as copy:
-        initial_contents = None
-        if feedback_cell is not None or fresh_cell is not None:
-            from evals.heldout_guard import _read_regular
-
-            initial_test, _ = _read_regular(copy.workspace.root / "test_visible.py", 16_000)
-            initial_contents = {"test_visible.py": initial_test.decode("utf-8")}
+    observed = ObservedProvider(provider, before_chat=guard)
+    with disposable_workspace(task.fixture) as copy:
         if guard is not None:
             verify_fixture(task.fixture, copy.workspace.root)
             guard.evidence.checkpoints.append("fixture_copy")
@@ -707,10 +638,7 @@ async def run_task(
                     failure = type(exc).__name__
                 latency_ms = (time.perf_counter() - start) * 1000
                 trace: list[ToolCallRecord] = session.turns[-1].tool_calls if session.turns else []
-        graded: ProcessResult | None = None
         try:
-            if public_guard is not None:
-                public_guard.check_at("before_grading")
             if guard is not None:
                 guard.check_at("before_grading")
             criteria_before = (
@@ -723,7 +651,6 @@ async def run_task(
                 if question
                 else await acceptance_check(task, copy.workspace.root, **env_kwargs)
             )
-            graded = acceptance
             criteria_after = (
                 _acceptance_digest(task.acceptance, question=True)
                 if question
@@ -731,27 +658,6 @@ async def run_task(
             )
             if guard is not None:
                 guard.check_at("after_grading")
-            if public_guard is not None:
-                public_guard.check_at("after_grading")
-        except PublicPilotDriftError as error:
-            failure = type(error).__name__
-            criteria_before = criteria_after = None
-            acceptance = (
-                graded
-                if graded is not None
-                else ProcessResult(
-                    argv=[],
-                    exit_code=1,
-                    stdout=(
-                        "Independent acceptance not certified: "
-                        + ("fresh visible" if fresh_cell is not None else "public pilot")
-                        + " preservation failed.\n"
-                    ),
-                    stderr="",
-                    stdout_truncated=False,
-                    stderr_truncated=False,
-                )
-            )
         except HeldoutDriftError:
             if guard is not None and guard.evidence.status != "failed":
                 guard.evidence.status = "failed"
@@ -821,11 +727,7 @@ async def run_task(
                 else coding_prompt_version(settings.coding_toolset, settings.coding_prompt_profile)
             ),
             source_revision=_source_revision(copy),
-            passed=(
-                acceptance.exit_code == 0
-                and not criteria_changed
-                and (public_guard is None or not public_guard.failed)
-            ),
+            passed=acceptance.exit_code == 0 and not criteria_changed,
             termination=termination,
             completion_status=completion_status,
             completion_reason=completion_reason,
@@ -834,7 +736,7 @@ async def run_task(
             added=changes.added,
             modified=changes.modified,
             deleted=changes.deleted,
-            diff=_diff(task, copy, paths, initial_contents=initial_contents),
+            diff=_diff(task, copy, paths),
             acceptance_exit_code=acceptance.exit_code,
             acceptance_output=acceptance_output[:12_000],
             acceptance_output_truncated=(
@@ -856,32 +758,8 @@ async def run_task(
                 }
                 if selected_env is not None
                 else None,
-                **(
-                    {
-                        "fresh_visible_preservation"
-                        if fresh_cell is not None
-                        else "public_feedback_preservation"
-                        if feedback_cell is not None
-                        else "public_pilot_preservation": public_guard.evidence()
-                    }
-                    if public_guard is not None
-                    else {}
-                ),
-                "workspace_policy": "prepared-fresh-visible-single-use-v1"
-                if fresh_cell is not None
-                else "prepared-public-feedback-single-use-v1"
-                if feedback_cell is not None
-                else "prepared-public-pilot-single-use-v1"
-                if public_cell is not None
-                else "prepared-heldout-single-use-v1"
-                if prepared_directory is not None
-                else "disposable-v1",
-                "prepared_workspace_root": str(copy.workspace.root)
-                if prepared_directory is not None
-                or public_cell is not None
-                or feedback_cell is not None
-                or fresh_cell is not None
-                else None,
+                "workspace_policy": "disposable-v1",
+                "prepared_workspace_root": None,
                 "inspection_only": question,
                 "coding_toolset": settings.coding_toolset,
                 "read_file_default_lines": settings.read_file_default_lines,
@@ -1166,23 +1044,10 @@ def write_report(
     started: str,
     results: list[RealTaskResult],
     *,
-    cohort: CohortLedger | PublicLedger | FeedbackLedger | FreshLedger | None = None,
+    cohort: CohortLedger | None = None,
     scripted: bool = False,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    extra: dict[str, Any] = {}
-    if getattr(cohort, "format", None) == "public-feedback-ledger-v1":
-        from evals.public_feedback_runner import FeedbackLedger
-        from evals.public_feedback_summary import feedback_summary
-
-        feedback = FeedbackLedger.model_validate(cohort.model_dump())
-        extra["feedback_comparison"] = feedback_summary(feedback, results, scripted=scripted)
-    if getattr(cohort, "format", None) == "fresh-visible-ledger-v1":
-        from evals.fresh_visible_runner import FreshLedger
-        from evals.fresh_visible_summary import fresh_summary
-
-        fresh = FreshLedger.model_validate(cohort.model_dump())
-        extra["fresh_comparison"] = fresh_summary(fresh, results, scripted=scripted)
     content = json.dumps(
         {
             "mode": "scripted-real-tools-rehearsal" if scripted else "real-tools-trusted-fixtures",
@@ -1193,7 +1058,6 @@ def write_report(
             "summary": summarize(results),
             "results": [asdict(r) for r in results],
             "cohort": cohort.model_dump(mode="json") if cohort is not None else None,
-            **extra,
         },
         indent=2,
     )
