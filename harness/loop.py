@@ -58,7 +58,9 @@ from .stream import EventCallback, ToolEndEvent, ToolStartEvent
 from .trace import (
     BudgetStopTrace,
     MessageTrace,
+    PromptFootprint,
     RequestFailureTrace,
+    RequestIdentity,
     RequestTrace,
     ResponseTrace,
     TurnTraceRecord,
@@ -181,11 +183,16 @@ async def run_turn(
         max_tokens: int | None = None,
         call_observation: ProviderCallObservation | None = None,
         request_block: RequestBudgetBlock | None = None,
+        footprint: PromptFootprint | None = None,
+        identity: RequestIdentity | None = None,
     ) -> None:
         if on_budget_observation is None:
             return
         sized = kind in {"request", "pre_request_stop", "post_response_stop"}
-        footprint = prompt_footprint(session.messages, tool_specs, budget) if sized else None
+        if sized and footprint is None:
+            footprint = prompt_footprint(session.messages, tool_specs, budget)
+        if kind == "request" and identity is None:
+            identity = request_identity(session.messages, tool_specs, max_tokens)
         on_budget_observation(
             BudgetObservation(
                 kind=kind,
@@ -196,9 +203,7 @@ async def run_turn(
                 heuristic_prompt_tokens=footprint.heuristic_prompt_tokens if footprint else None,
                 anchor_adjustment_tokens=footprint.anchor_adjustment_tokens if footprint else None,
                 max_tokens=max_tokens,
-                identity=request_identity(session.messages, tool_specs, max_tokens)
-                if kind == "request"
-                else None,
+                identity=identity if kind == "request" else None,
                 usage=usage.model_copy(deep=True) if usage is not None else None,
                 call_observation=call_observation.model_copy(deep=True)
                 if call_observation is not None
@@ -218,15 +223,25 @@ async def run_turn(
             break
         allowance = budget.request_allowance(session.messages, tool_specs)
         if isinstance(allowance, BudgetStop):
-            observe_budget("pre_request_stop", request_block=allowance.request_block)
+            stop_footprint = (
+                prompt_footprint(session.messages, tool_specs, budget)
+                if on_budget_observation is not None or trace is not None
+                else None
+            )
+            observe_budget(
+                "pre_request_stop",
+                request_block=allowance.request_block,
+                footprint=stop_footprint,
+            )
             if trace is not None:
+                assert stop_footprint is not None
                 trace.append(
                     BudgetStopTrace(
                         iteration=iteration,
                         message_count=len(session.messages),
                         status=allowance.status,
                         reason=allowance.reason,
-                        footprint=prompt_footprint(session.messages, tool_specs, budget),
+                        footprint=stop_footprint,
                         prompt_tokens_used=budget.prompt_used,
                         completion_tokens_used=budget.completion_used,
                         max_context_tokens=budget.max_context,
@@ -246,16 +261,29 @@ async def run_turn(
             completion_reason = wall_limit_reason
             break
         sent_count = len(session.messages)
-        observe_budget("request", max_tokens=allowance)
+        req_footprint = (
+            prompt_footprint(session.messages, tool_specs, budget)
+            if on_budget_observation is not None or trace is not None
+            else None
+        )
+        req_identity = (
+            request_identity(session.messages, tool_specs, allowance)
+            if on_budget_observation is not None or trace is not None
+            else None
+        )
+        observe_budget(
+            "request", max_tokens=allowance, footprint=req_footprint, identity=req_identity
+        )
         if trace is not None:
+            assert req_footprint is not None
             trace.append(
                 RequestTrace(
                     iteration=iteration,
                     message_count=sent_count,
-                    estimated_prompt_tokens=budget.estimate_prompt(session.messages, tool_specs),
+                    estimated_prompt_tokens=req_footprint.estimated_prompt_tokens,
                     max_tokens=allowance,
-                    identity=request_identity(session.messages, tool_specs, allowance),
-                    footprint=prompt_footprint(session.messages, tool_specs, budget),
+                    identity=req_identity,
+                    footprint=req_footprint,
                     initial_messages=[m.model_copy(deep=True) for m in session.messages]
                     if iteration == 0
                     else [],
@@ -386,26 +414,36 @@ async def run_turn(
             wants_tools=bool(usable_calls), request_output=request_output
         )
         if budget_stop is not None:
-            observe_budget("post_response_stop", request_block=budget_stop.request_block)
-        if budget_stop is not None and trace is not None:
-            trace.append(
-                BudgetStopTrace(
-                    stage="post_response",
-                    requested_tool_count=len(usable_calls),
-                    iteration=iteration,
-                    message_count=len(session.messages),
-                    status=budget_stop.status,
-                    reason=budget_stop.reason,
-                    footprint=prompt_footprint(session.messages, tool_specs, budget),
-                    prompt_tokens_used=budget.prompt_used,
-                    completion_tokens_used=budget.completion_used,
-                    max_context_tokens=budget.max_context,
-                    max_total_tokens=budget.max_total,
-                    max_completion_tokens=budget.max_output,
-                    max_request_output_tokens=budget.max_request_output,
-                    min_request_output_tokens=budget.min_request_output,
-                )
+            post_footprint = (
+                prompt_footprint(session.messages, tool_specs, budget)
+                if on_budget_observation is not None or trace is not None
+                else None
             )
+            observe_budget(
+                "post_response_stop",
+                request_block=budget_stop.request_block,
+                footprint=post_footprint,
+            )
+            if trace is not None:
+                assert post_footprint is not None
+                trace.append(
+                    BudgetStopTrace(
+                        stage="post_response",
+                        requested_tool_count=len(usable_calls),
+                        iteration=iteration,
+                        message_count=len(session.messages),
+                        status=budget_stop.status,
+                        reason=budget_stop.reason,
+                        footprint=post_footprint,
+                        prompt_tokens_used=budget.prompt_used,
+                        completion_tokens_used=budget.completion_used,
+                        max_context_tokens=budget.max_context,
+                        max_total_tokens=budget.max_total,
+                        max_completion_tokens=budget.max_output,
+                        max_request_output_tokens=budget.max_request_output,
+                        min_request_output_tokens=budget.min_request_output,
+                    )
+                )
         if budget_stop is not None and not usable_calls:
             final_answer = response.content
             completion_status = budget_stop.status
@@ -544,18 +582,19 @@ async def run_turn(
                 )
             )
             payload = error if error is not None else result
+            encoded_payload = _encode_tool_result(payload)
             if on_event is not None:
                 await on_event(
                     ToolEndEvent(
                         tool=tc.name,
                         latency_ms=tool_latency,
                         error=error,
-                        result_snippet=_encode_tool_result(payload)[:RESULT_SNIPPET_LIMIT],
+                        result_snippet=encoded_payload[:RESULT_SNIPPET_LIMIT],
                     )
                 )
             tool_message = ChatMessage(
                 role="tool",
-                content=_encode_tool_result(payload),
+                content=encoded_payload,
                 tool_call_id=tc.id,
                 tool_name=tc.name,
             )

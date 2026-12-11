@@ -65,6 +65,16 @@ class CapturedCheckpoint:
     contents: dict[str, bytes]
 
 
+_REVIEW_IGNORE_LITERALS = frozenset(p for p in REVIEW_IGNORE if not any(ch in "*?[" for ch in p))
+_REVIEW_IGNORE_GLOBS = tuple(p for p in REVIEW_IGNORE if any(ch in "*?[" for ch in p))
+
+
+def _is_review_ignored(name: str) -> bool:
+    return name in _REVIEW_IGNORE_LITERALS or any(
+        fnmatch(name, pattern) for pattern in _REVIEW_IGNORE_GLOBS
+    )
+
+
 def capture_checkpoint(
     root: Path, session_id: str, *, protected_paths: tuple[Path, ...] = ()
 ) -> CapturedCheckpoint:
@@ -88,14 +98,8 @@ def capture_checkpoint(
 
     for parent, directories, names in os.walk(root, followlinks=False, onerror=walk_error):
         current = Path(parent)
-        directories[:] = sorted(
-            name
-            for name in directories
-            if not any(fnmatch(name, pattern) for pattern in REVIEW_IGNORE)
-        )
-        names = sorted(
-            name for name in names if not any(fnmatch(name, pattern) for pattern in REVIEW_IGNORE)
-        )
+        directories[:] = sorted(name for name in directories if not _is_review_ignored(name))
+        names = sorted(name for name in names if not _is_review_ignored(name))
         entries += len(directories) + len(names)
         if entries > MAX_CHECKPOINT_ENTRIES:
             raise ValueError("Checkpoint entry limit exceeded; no checkpoint saved.")
