@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import os
 import signal
 from collections.abc import Mapping, Sequence
@@ -47,7 +48,8 @@ async def _read_limited(stream: asyncio.StreamReader, limit: int) -> tuple[str, 
         available = max(0, limit - len(captured))
         captured.extend(chunk[:available])
         truncated |= len(chunk) > available
-    text = captured.decode("utf-8", errors="replace")
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    text = decoder.decode(captured, final=not truncated)
     if truncated:
         text += "\n...(truncated)"
     return text, truncated
