@@ -211,6 +211,25 @@ async def test_chat_with_tool_calls_synthesizes_ids() -> None:
     assert len(call.id) > len("call_")
 
 
+@pytest.mark.parametrize("arguments", [[], False, 0, None, "private-marker"])
+async def test_invalid_ollama_tool_arguments_cannot_become_empty_arguments(arguments):
+    payload = {
+        "message": {"tool_calls": [{"function": {"name": "list_dir", "arguments": arguments}}]}
+    }
+    provider = OllamaProvider(
+        host="http://fake",
+        model="fixture",
+        embed_model="fixture",
+        transport=_chat_response(payload),
+    )
+    try:
+        with pytest.raises(ProviderError, match="must be a JSON object") as error:
+            await provider.chat([ChatMessage(role="user", content="hi")])
+        assert "private-marker" not in str(error.value)
+    finally:
+        await provider.aclose()
+
+
 def test_message_to_ollama_tool_role_includes_tool_name() -> None:
     wire = _message_to_ollama(
         ChatMessage(
