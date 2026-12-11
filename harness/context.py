@@ -33,6 +33,11 @@ BYTES_PER_TOKEN = 3
 MESSAGE_OVERHEAD_TOKENS = 4
 
 
+def _validate_estimate_ratio(bytes_per_token: float) -> None:
+    if isinstance(bytes_per_token, bool) or not 1 <= bytes_per_token <= 8:
+        raise ValueError("Estimate bytes per token must be finite and between 1 and 8")
+
+
 def _tokens_for_bytes(size: int, bytes_per_token: float) -> int:
     return math.ceil(size / bytes_per_token)
 
@@ -52,6 +57,7 @@ def message_size_bytes(message: ChatMessage) -> int:
 def estimate_message_tokens(
     messages: Sequence[ChatMessage], *, bytes_per_token: float = BYTES_PER_TOKEN
 ) -> int:
+    _validate_estimate_ratio(bytes_per_token)
     size = sum(message_size_bytes(message) for message in messages)
     return _tokens_for_bytes(size, bytes_per_token) + MESSAGE_OVERHEAD_TOKENS * len(messages)
 
@@ -59,6 +65,7 @@ def estimate_message_tokens(
 def estimate_tool_tokens(
     tools: Sequence[ToolSpec], *, bytes_per_token: float = BYTES_PER_TOKEN
 ) -> int:
+    _validate_estimate_ratio(bytes_per_token)
     if not tools:
         return 0
     return _tokens_for_bytes(
@@ -102,8 +109,7 @@ class TokenBudget:
     _anchor_tokens: int | None = None
 
     def __post_init__(self) -> None:
-        if not math.isfinite(self.bytes_per_token) or not 1 <= self.bytes_per_token <= 8:
-            raise ValueError("Estimate bytes per token must be finite and between 1 and 8")
+        _validate_estimate_ratio(self.bytes_per_token)
 
     def estimate_prompt(self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]) -> int:
         heuristic = estimate_message_tokens(
