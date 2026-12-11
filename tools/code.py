@@ -470,7 +470,10 @@ def build_code_tools(
         if count != 1:
             raise ToolError(_replace_mismatch_error(before, args.old_text, count))
         after = before.replace(args.old_text, args.new_text, 1)
-        encoded = after.encode("utf-8")
+        try:
+            encoded = after.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ToolError("replace_text requires valid UTF-8 replacement text.") from exc
         if len(encoded) > MAX_WRITE_BYTES:
             raise ToolError(f"Result exceeds {MAX_WRITE_BYTES} bytes.")
         if encoded == raw:
