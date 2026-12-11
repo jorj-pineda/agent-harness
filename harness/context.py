@@ -100,15 +100,27 @@ class TokenBudget:
     _last_completion_tokens: int | None = None
     _anchor_count: int = 0
     _anchor_tokens: int | None = None
+    _cached_tools: Sequence[ToolSpec] | None = None
+    _cached_tools_len: int = -1
+    _cached_tool_tokens: int = 0
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.bytes_per_token) or not 1 <= self.bytes_per_token <= 8:
             raise ValueError("Estimate bytes per token must be finite and between 1 and 8")
 
+    def tool_tokens(self, tools: Sequence[ToolSpec]) -> int:
+        if tools is self._cached_tools and len(tools) == self._cached_tools_len:
+            return self._cached_tool_tokens
+        tokens = estimate_tool_tokens(tools, bytes_per_token=self.bytes_per_token)
+        self._cached_tools = tools
+        self._cached_tools_len = len(tools)
+        self._cached_tool_tokens = tokens
+        return tokens
+
     def estimate_prompt(self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]) -> int:
         heuristic = estimate_message_tokens(
             messages, bytes_per_token=self.bytes_per_token
-        ) + estimate_tool_tokens(tools, bytes_per_token=self.bytes_per_token)
+        ) + self.tool_tokens(tools)
         if self._anchor_tokens is None:
             return heuristic
         anchored = self._anchor_tokens + estimate_message_tokens(
