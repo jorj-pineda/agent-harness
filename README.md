@@ -1,89 +1,65 @@
-# agent-harness
+<p align="center">
+  <img src="docs/mark.svg" width="104" height="104" alt="Agent Harness logo">
+</p>
 
-**A local-first coding assistant for working with local and affordable AI models.**
+<h1 align="center">Agent Harness</h1>
 
-Give it a small coding task, let it read and edit your files, then review the changes
-and test results in your browser or terminal. You choose the model and set limits
-on time, tokens, and tool use.
+<p align="center"><strong>Bring your own model. Review every edit.</strong></p>
 
-[![CI](https://github.com/jorj-pineda/agent-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/jorj-pineda/agent-harness/actions/workflows/ci.yml)
+<p align="center">
+  Give a coding task to a local model and inspect the diff, test results and tool calls<br>
+  in your terminal or browser.
+</p>
 
-[Quick start](#quick-start) · [Browser panel](#local-agent-panel) ·
-[Walkthrough](demo.md) · [Roadmap](roadmap.md)
+<p align="center">
+  <a href="https://github.com/jorj-pineda/agent-harness/releases/download/v0.1.0-rc.1/agent-harness-0.1.0-preview.zip"><strong>Download v0.1 developer preview (ZIP)</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/jorj-pineda/agent-harness/releases/tag/v0.1.0-rc.1">Release notes and checksum</a>
+</p>
 
-## What it does
-
-- **Inspect code safely.** Use `--inspection-only` to explore a repository without editing tools.
-- **Apply focused changes.** Run bounded bugfixes, features, or refactors with a project check.
-- **Review every run.** Inspect tool calls, changed files, diffs, check results, and stop reasons.
-- **Recover cleanly.** Review saved runs across restarts with explicit continuation and single-file reversal.
-
-Works with **Ollama**, **OpenAI**, **Anthropic**, and **OpenAI-compatible** endpoints. Unused provider
-SDKs are lazy-loaded at runtime; local coding needs no embedding model or vector database.
-
-**Status: experimental.** Start with a disposable copy, give it a bounded task, and review the
-diff before accepting. See [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) for current gates.
+<p align="center">Python 3.11+ · uv · Tested on Apple Silicon macOS</p>
 
 ## Local agent panel
 
-![Browser panel showing a coding request, file read and edit, a pytest run, and the response](docs/panel.png)
+![Agent Harness showing a calculator fix, tool calls and pytest output](docs/panel.png)
+
+*The [scripted demo](docs/README.md) uses real file edits and tests. See the
+[live Ollama walkthrough](docs/RC1.md) for results with Gemma 4 12B.*
+
+## What you can do
+
+- **Choose a model.** Run locally with Ollama or connect to OpenAI, Anthropic or an OpenAI-compatible endpoint.
+- **Set limits.** Choose a workspace, cap time and tool calls, and specify the test command for the task.
+- **Inspect the result.** See which files changed, whether the last check covers the latest edit and why the run stopped.
+- **Pick up after a stop.** Review saved runs after a restart, fork a continuation or reverse an eligible file change with checkpoints.
 
 ## Quick start
 
-Requirements: **Python 3.11+**, **[uv](https://docs.astral.sh/uv/)**, and a tool-calling model
-(for example, local Ollama with `gemma4:12b`).
+The preview is a Python package. The ZIP includes the browser panel, a setup
+guide and a calculator with one deliberately failing test.
 
-### 1. Install
+1. Install [uv](https://docs.astral.sh/uv/) and start [Ollama](https://ollama.com/).
+   The example uses `gemma4:12b`. Download the model separately with `ollama pull gemma4:12b`.
+2. [Download the ZIP](https://github.com/jorj-pineda/agent-harness/releases/download/v0.1.0-rc.1/agent-harness-0.1.0-preview.zip), extract it and follow
+   [START-HERE.md](docs/START-HERE.md). Run `agent-harness doctor` to check the installation before starting the server.
+3. Open [the local panel](http://127.0.0.1:8000/), create a session in the temporary workspace and try this request.
 
-```sh
-git clone https://github.com/jorj-pineda/agent-harness.git
-cd agent-harness
-uv sync --extra dev
-```
+> Fix divide in calc.py. Preserve add. Leave the tests unchanged. Run the configured check.
 
-### 2. Start the server
+Expect only `calc.py` to change. Review the diff and rerun the original tests.
+In our walkthrough the model fixed the bug but ran out of iterations before
+answering. A **stale** result means the file changed after the last check.
 
-```sh
-DEFAULT_PROVIDER=ollama OLLAMA_MODEL=gemma4:12b \
-  REQUIRE_VERIFICATION_BEFORE_FINISH=true \
-  PROJECT_CHECK_ARGV='["python","-m","pytest","-q"]' \
-  uv run agent-harness serve
-```
+> [!WARNING]
+> Use trusted code in a disposable workspace. Commands run with your account permissions.
+> Keep the server on localhost. Checkpoints can store plaintext code, and hosted providers
+> can receive code and charge for requests.
 
-All settings can also be configured via `.env` or environment variables (see `.env.example`).
+## Run from source
 
-### 3. Open the browser panel or terminal chat
+Follow the [source setup guide](docs/from-source.md) for the CLI and browser walkthrough.
+Both clients use the same local FastAPI server, model adapters and SQLite stores.
 
-- **Browser:** open **http://127.0.0.1:8000/**
-- **Terminal:**
+## Project resources
 
-```sh
-uv run agent-harness chat --workspace "$PWD" --provider ollama
-```
-
-## Architecture
-
-```mermaid
-flowchart TB
-    Browser[Browser panel] --> API[Local FastAPI server]
-    CLI[Typer CLI] --> API
-    API --> Runtime[Shared harness runtime]
-    Runtime <--> Model[Provider adapter: Ollama / OpenAI / Anthropic]
-    Runtime --> Tools[Workspace file & command tools]
-    Runtime --> Storage[Local SQLite sessions & memory]
-```
-
-The server listens on `127.0.0.1` by default. Path validation and command allowlists are **not a
-process sandbox** — run on trusted repositories.
-
-## Learn more
-
-| Topic | Link |
-|---|---|
-| Complete walkthrough & recovery | [demo.md](demo.md) |
-| Wheel & packaged installation | [WHEEL_INSTALLATION.md](WHEEL_INSTALLATION.md) |
-| Recorded evaluation baselines | [evals/BASELINES.md](evals/BASELINES.md) |
-| Real-task evaluation runner | [evals/real_tasks/README.md](evals/real_tasks/README.md) |
-| Roadmap & milestones | [roadmap.md](roadmap.md) |
-| Release gates | [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) |
-| Development rules | [AGENTS.md](AGENTS.md) |
+[Recovery guide](demo.md) · [Roadmap](roadmap.md) · [Evaluation results](evals/BASELINES.md) ·
+[Release checklist](RELEASE_CHECKLIST.md) · [Development guide](AGENTS.md)
