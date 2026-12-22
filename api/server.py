@@ -100,6 +100,7 @@ from providers.base import ChatProvider, Embedder, ProviderError
 from tools import ToolRegistry
 from workspace.core import WorkspaceError
 
+from . import panel_directory
 from .models import (
     CancelSessionRequest,
     CancelSessionResponse,
@@ -252,9 +253,7 @@ def create_app(
 
 # Mounted last so the explicit API routes (and FastAPI's /docs, /openapi.json)
 # resolve first; the catch-all "/" mount only serves the demo panel and assets.
-UI_DIR = Path(__file__).resolve().parent / "ui"
-if not UI_DIR.is_dir():
-    UI_DIR = Path(__file__).resolve().parent.parent / "ui"
+UI_DIR = panel_directory(Path(__file__).resolve().parent)
 
 
 def _mount_ui(app: FastAPI) -> None:
