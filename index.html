@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Harness</title>
+  <meta name="description" content="Give a coding task to a model running on your own computer, then check the diff and the tests yourself. A supervised Python developer preview.">
+  <meta name="theme-color" content="#ffc629">
+  <link rel="canonical" href="https://jorj-pineda.github.io/agent-harness/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://jorj-pineda.github.io/agent-harness/">
+  <meta property="og:title" content="Agent Harness">
+  <meta property="og:description" content="Your model makes the edit. You check the math. A supervised Python developer preview.">
+  <meta property="og:image" content="https://jorj-pineda.github.io/agent-harness/assets/social.png">
+  <meta property="og:image:alt" content="A desk calculator showing 6 divided by 2 as 0.0, with a paper tape reporting a failed test">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/fonts/DelaGothicOne.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="calculator.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="wrap">
+    <a class="brand" href="./"><img src="assets/mark.svg" width="40" height="40" alt="">Agent Harness</a>
+    <nav aria-label="Main">
+      <a href="#walkthrough">Test run</a>
+      <a href="#setup">Setup</a>
+      <a href="#limits">Limits</a>
+      <a href="https://github.com/jorj-pineda/agent-harness">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="headline">
+      <div class="pitch">
+        <h1 id="headline">Your model makes the edit. You check the math.</h1>
+        <p class="lead">Agent Harness gives a small coding task to a model on your own computer. It shows you every tool call, the diff and the test output, so you can decide what to keep.</p>
+        <a class="download" href="https://github.com/jorj-pineda/agent-harness/releases/download/v0.1.0-rc.1/agent-harness-0.1.0-preview.zip">
+          <span>Download the preview</span>
+          <small>ZIP, 340 KB, v0.1.0-rc.1</small>
+        </a>
+        <p class="under">
+          <a href="https://github.com/jorj-pineda/agent-harness/releases/download/v0.1.0-rc.1/SHA256SUMS">Checksum</a>
+          <a href="https://github.com/jorj-pineda/agent-harness/releases/tag/v0.1.0-rc.1">Release notes</a>
+          <a href="https://github.com/jorj-pineda/agent-harness/blob/v0.1.0-rc.1/docs/START-HERE.md">Setup guide</a>
+        </p>
+        <p class="needs">A developer preview for the command line. Bring Python 3.11 or newer, uv and a model. Tested on Apple Silicon Macs.</p>
+      </div>
+
+      <div class="bench">
+        <svg class="cord" viewBox="0 0 420 300" aria-hidden="true">
+          <path class="cord-shade" d="M0 60C120 60 92 196 190 190s70-108 12-104-22 138 74 150 90 10 160 10"/>
+          <path d="M0 52C120 52 92 188 190 182s70-108 12-104-22 138 74 150 90 10 160 10"/>
+        </svg>
+        <div class="machine" id="machine" role="group" aria-label="Calculator running calc.py">
+          <div class="tape">
+            <ol id="tape" role="log" aria-label="Paper tape">
+              <li>pytest -q test_calc.py</li>
+              <li><span>test_add</span><b class="ok">passed</b></li>
+              <li><span>test_divide</span><b class="bad">failed</b></li>
+              <li class="rule"><span>got 0.0</span><span>want 3.0</span></li>
+              <li><span>divide(6, 2)</span><b>0.0</b></li>
+            </ol>
+          </div>
+          <div class="slot" aria-hidden="true"></div>
+          <div class="body">
+            <div class="glass">
+              <span class="sum" id="sum">6 ÷ 2 =</span>
+              <span class="digits" id="digits" role="img" aria-label="0.0">0.0</span>
+            </div>
+            <div class="keys" id="keys">
+              <button type="button" data-key="7">7</button>
+              <button type="button" data-key="8">8</button>
+              <button type="button" data-key="9">9</button>
+              <button type="button" data-key="C" class="dark" aria-label="Clear">C</button>
+              <button type="button" data-key="4">4</button>
+              <button type="button" data-key="5">5</button>
+              <button type="button" data-key="6">6</button>
+              <button type="button" data-key="/" class="hot" aria-label="Divide">÷</button>
+              <button type="button" data-key="1">1</button>
+              <button type="button" data-key="2">2</button>
+              <button type="button" data-key="3">3</button>
+              <button type="button" data-key="+" class="dark" aria-label="Add">+</button>
+              <button type="button" data-key="0" class="wide">0</button>
+              <button type="button" data-key="=" class="dark wide" aria-label="Equals">=</button>
+            </div>
+            <div class="works">
+              <div class="file">
+                <p>calc.py</p>
+                <pre id="source" tabindex="0" aria-label="The divide function in calc.py"><code><span class="line"><i>8</i>  def divide(a, b):</span><span class="line old"><i>9</i><u></u>    return 0.0</span><span class="line new" hidden><i>9</i><u>+</u>    return a / b</span></code></pre>
+              </div>
+              <p class="lamp" id="lamp" data-state="failed"><span>Last check</span> <strong>failed</strong></p>
+              <button type="button" class="lever hot" id="edit">Apply the edit</button>
+              <button type="button" class="lever" id="check">Run the check</button>
+            </div>
+          </div>
+        </div>
+        <p class="note" id="hint">This calculator can't divide. Apply the edit and try it again.</p>
+        <noscript><p class="note">The keys need JavaScript. The downloads and guides work without it.</p></noscript>
+      </div>
+    </section>
+
+    <section class="blue" id="walkthrough" aria-labelledby="walk-title">
+      <div class="wrap walk">
+        <div>
+          <h2 id="walk-title">Gemma fixed the bug, then ran out of turns.</h2>
+          <p>The calculator above is a simulation. The bug is real, and the ZIP includes it. We gave it to Gemma 4 12B, running locally in Ollama, once from the terminal and once from the browser panel.</p>
+          <p>Both patches fixed the division, and both also removed some blank lines. Neither run reached a final answer. The file had changed since the last test run, so both checks read <strong>stale</strong>. That is your cue to run the original tests yourself. We did, and they passed.</p>
+          <p>Two runs of one small bug don't tell you how reliable a model is. <a href="https://github.com/jorj-pineda/agent-harness/blob/v0.1.0-rc.1/docs/RC1.md">Read the full test record</a></p>
+        </div>
+        <div class="receipt">
+          <h3>Fix divide in calc.py</h3>
+          <p>gemma4:12b, local, 8 iterations allowed</p>
+          <table>
+            <thead><tr><td></td><th scope="col">Terminal</th><th scope="col">Panel</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Patch</th><td>works</td><td>works</td></tr>
+              <tr><th scope="row">Last check</th><td>stale</td><td>stale</td></tr>
+              <tr><th scope="row">Final answer</th><td>none</td><td>none</td></tr>
+              <tr><th scope="row">Stopped by</th><td>limit</td><td>limit</td></tr>
+            </tbody>
+            <tfoot><tr><th scope="row">Our rerun</th><td>passed</td><td>passed</td></tr></tfoot>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap panel" aria-labelledby="panel-title">
+      <div class="panel-head">
+        <h2 id="panel-title">See what it did, step by step.</h2>
+        <p>The browser panel runs on your computer beside the command line. Open a tool call to see what the model asked for and what came back.</p>
+      </div>
+      <figure>
+        <a href="assets/panel.png" aria-label="Open the full-size panel screenshot"><img src="assets/panel.png" width="2640" height="2000" loading="lazy" alt="The Agent Harness panel. Three tool calls read calc.py, write the divide fix and run pytest, which reports two passed. A side column lists the file that changed."></a>
+        <figcaption>From a scripted demo. The file edit and the test run are real. The model's choices were written in advance.</figcaption>
+      </figure>
+      <dl>
+        <div><dt>Pick the model</dt><dd>Run one locally with Ollama. You can also connect OpenAI, Anthropic or an OpenAI-compatible endpoint.</dd></div>
+        <div><dt>Set the limits</dt><dd>Choose the folder, the test command, and how much time and how many tool calls a task gets.</dd></div>
+        <div><dt>Take an edit back</dt><dd>With checkpoints on, reverse a change to a single file if nothing else has touched it since.</dd></div>
+        <div><dt>Return to a run</dt><dd>Saved runs survive a restart. Read what happened, or continue the task in a new session.</dd></div>
+      </dl>
+    </section>
+
+    <section class="setup" id="setup" aria-labelledby="setup-title">
+      <div class="wrap">
+        <div class="setup-head">
+          <h2 id="setup-title">Get it running on a Mac.</h2>
+          <p>Install <a href="https://docs.astral.sh/uv/">uv</a> and <a href="https://ollama.com/">Ollama</a> first, and start Ollama. You need a connection for the Python packages and the model.</p>
+        </div>
+        <ol class="steps">
+          <li>
+            <h3>Check the download</h3>
+            <p>Save the <a href="https://github.com/jorj-pineda/agent-harness/releases/download/v0.1.0-rc.1/agent-harness-0.1.0-preview.zip">ZIP</a> and <a href="https://github.com/jorj-pineda/agent-harness/releases/download/v0.1.0-rc.1/SHA256SUMS">SHA256SUMS</a> to the same folder. Open Terminal there and expect <code>OK</code>.</p>
+            <pre tabindex="0" aria-label="Checksum command"><code>shasum -a 256 -c SHA256SUMS</code></pre>
+          </li>
+          <li>
+            <h3>Install it</h3>
+            <p>This keeps the package in its own environment.</p>
+            <pre tabindex="0" aria-label="Install commands"><code>unzip agent-harness-0.1.0-preview.zip
+cd agent-harness-preview
+uv venv --python 3.11 .venv
+source .venv/bin/activate
+uv pip install -c constraints.txt ./agent_harness-0.1.0-py3-none-any.whl</code></pre>
+          </li>
+          <li>
+            <h3>Get the example's model</h3>
+            <p>It can take several gigabytes. You can use another installed model that supports tool calling.</p>
+            <pre tabindex="0" aria-label="Model download command"><code>ollama pull gemma4:12b</code></pre>
+          </li>
+          <li>
+            <h3>Fix the calculator</h3>
+            <p>Open <code>START-HERE.md</code> from the ZIP and continue at "Check your setup". It copies the example to a temporary folder, checks your setup and starts the panel.</p>
+            <a class="guide" href="https://github.com/jorj-pineda/agent-harness/blob/v0.1.0-rc.1/docs/START-HERE.md#check-your-setup">Continue in the setup guide</a>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="under-side" id="limits" aria-labelledby="limits-title">
+      <div class="wrap">
+        <div class="plate">
+          <i class="screw"></i><i class="screw"></i><i class="screw"></i><i class="screw"></i>
+          <div class="caution">
+            <h2 id="limits-title">Read the underside before you use it.</h2>
+            <ul>
+              <li><strong>It is not a sandbox.</strong> Commands run with your account's permissions. Path checks and command limits don't isolate them.</li>
+              <li><strong>Use a copy.</strong> Work on code you trust, in a folder you can throw away. Keep the server on localhost.</li>
+              <li><strong>Check the result yourself.</strong> A model can stop early or say it finished when it didn't. A passing test covers only what it tests.</li>
+              <li><strong>Your code may be saved or sent.</strong> Sessions and checkpoints can store code as plain text on your disk. A hosted provider receives the code in your requests and may charge you.</li>
+              <li><strong>Stay with it.</strong> This preview is not for unattended work or repositories you don't trust.</li>
+            </ul>
+          </div>
+          <dl class="rating">
+            <div><dt>Model</dt><dd>Agent Harness v0.1.0-rc.1</dd></div>
+            <div><dt>Type</dt><dd>Developer preview, Python package</dd></div>
+            <div><dt>Requires</dt><dd>Python 3.11+, uv, a model provider</dd></div>
+            <div><dt>Tested on</dt><dd>macOS on Apple Silicon, Python 3.11 and 3.14</dd></div>
+            <div><dt>ZIP SHA-256</dt><dd class="hash">eaece273876578509cc0eb84bd88221caab875f78c86e61d4e6487891d188a80</dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <h2>Go fix a calculator.</h2>
+      <a class="download" href="https://github.com/jorj-pineda/agent-harness/releases/download/v0.1.0-rc.1/agent-harness-0.1.0-preview.zip">
+        <span>Download the preview</span>
+        <small>ZIP, 340 KB, v0.1.0-rc.1</small>
+      </a>
+      <nav aria-label="Project">
+        <a href="https://github.com/jorj-pineda/agent-harness/tree/v0.1.0-rc.1">Source for this release</a>
+        <a href="https://github.com/jorj-pineda/agent-harness/blob/v0.1.0-rc.1/docs/from-source.md">Run from source</a>
+        <a href="https://github.com/jorj-pineda/agent-harness/issues">Report a problem</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
