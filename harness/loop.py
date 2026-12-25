@@ -35,6 +35,7 @@ from providers.base import (
     ProviderResponse,
     TokenUsage,
     ToolCall,
+    ToolSpec,
 )
 from tools import ToolError, ToolRegistry
 
@@ -75,6 +76,11 @@ log = logging.getLogger(__name__)
 
 DEFAULT_MAX_ITERATIONS = 8
 MAX_ITERATIONS_STUB = "(max tool iterations reached without a final answer)"
+FINAL_REPORT_REQUEST = (
+    "The tool iteration limit has been reached and tools are no longer available. "
+    "Reply with text only: summarize the changes made, the latest check result as "
+    "observed, and any unresolved problems."
+)
 
 
 def _now_ms() -> float:
@@ -116,6 +122,7 @@ async def run_turn(
     max_identical_tool_calls: int = 0,
     max_completion_retries: int = 0,
     required_check: list[str] | None = None,
+    report_after_verified_edit: bool = False,
     on_event: EventCallback | None = None,
     trace: list[TurnTraceRecord] | None = None,
     on_budget_observation: Callable[[BudgetObservation], None] | None = None,
@@ -134,6 +141,9 @@ async def run_turn(
 
     `on_event`, when supplied, observes each tool call (start/end) for live
     streaming — it never alters control flow.
+    `report_after_verified_edit` adds one tool-free request once tool iterations are
+    exhausted, only when an edit succeeded, the latest configured check passed after it,
+    and no edit block is unresolved. An unusable reply keeps the iteration-limit stop.
     `trace`, when supplied, collects normalized request/response and message
     evidence outside model context. It excludes provider raw payloads and does
     not change the response contract. Callers own storage and access control.
@@ -215,13 +225,34 @@ async def run_turn(
             )
         )
 
-    for iteration in range(max_iterations):
+    # The extra iteration is the final reporting phase; it never offers or runs tools.
+    for iteration in range(max_iterations + 1):
         if cancellation is not None and cancellation.requested:
             final_answer = "(turn cancelled before task completion)"
             completion_status = "cancelled"
             completion_reason = cancel_reason
             break
+        reporting = iteration == max_iterations
+        if reporting:
+            if not (
+                report_after_verified_edit
+                and required_check is not None
+                and harvest_files_touched(turn.tool_calls)
+                and verification_status(turn.tool_calls, required_check=required_check) == "passed"
+                and not unresolved_edit_blocks(turn.tool_calls)
+            ):
+                max_iterations_reached = True
+                break
+            tool_specs = []
+            session.messages.append(ChatMessage(role="user", content=FINAL_REPORT_REQUEST))
         allowance = budget.request_allowance(session.messages, tool_specs)
+        if reporting and (
+            isinstance(allowance, BudgetStop)
+            or (deadline is not None and asyncio.get_running_loop().time() >= deadline)
+        ):
+            session.messages.pop()
+            max_iterations_reached = True
+            break
         if isinstance(allowance, BudgetStop):
             stop_footprint = (
                 prompt_footprint(session.messages, tool_specs, budget)
@@ -274,6 +305,14 @@ async def run_turn(
         observe_budget(
             "request", max_tokens=allowance, footprint=req_footprint, identity=req_identity
         )
+        if trace is not None and reporting:
+            trace.append(
+                MessageTrace(
+                    kind="recovery",
+                    iteration=iteration,
+                    message=session.messages[-1].model_copy(deep=True),
+                )
+            )
         if trace is not None:
             assert req_footprint is not None
             trace.append(
@@ -292,10 +331,12 @@ async def run_turn(
 
         request_output: int | None = allowance
 
-        async def request_model(max_tokens: int | None = request_output) -> ProviderResponse:
+        async def request_model(
+            max_tokens: int | None = request_output, specs: list[ToolSpec] = tool_specs
+        ) -> ProviderResponse:
             if max_tokens is None:
-                return await provider.chat(session.messages, tools=tool_specs)
-            return await provider.chat(session.messages, tools=tool_specs, max_tokens=max_tokens)
+                return await provider.chat(session.messages, tools=specs)
+            return await provider.chat(session.messages, tools=specs, max_tokens=max_tokens)
 
         budget_timeout = asyncio.timeout_at(deadline)
         try:
@@ -380,6 +421,12 @@ async def run_turn(
             "content_filter": "The provider filtered the response.",
             "error": "The provider reported an error finish reason.",
         }
+        if reporting and (
+            response.finish_reason != "stop" or response.tool_calls or not response.content.strip()
+        ):
+            session.messages.pop()
+            max_iterations_reached = True
+            break
         usable_calls = [] if response.finish_reason in incomplete_reasons else response.tool_calls
         batch_issue = tool_batch_issue(usable_calls)
         if batch_issue is not None:
@@ -633,9 +680,8 @@ async def run_turn(
             completion_status = stop_status
             completion_reason = stop_reason
             break
-    else:
+    if max_iterations_reached:
         final_answer = MAX_ITERATIONS_STUB
-        max_iterations_reached = True
         completion_status = "budget_exhausted"
         completion_reason = "Model iteration limit reached before completion."
         log.warning(

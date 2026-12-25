@@ -2,7 +2,7 @@
 
 ## v1 retired from future held-out claims — 2026-11-02
 
-The [closed live cohort](../heldout_comparison/RESULTS_20261102.md) exposed v1
+The [closed live cohort](https://github.com/jorj-pineda/agent-harness/blob/467bf1e67c9feea1617121d335fd23552a0d9d8b/evals/heldout_comparison/RESULTS_20261102.md) exposed v1
 outcomes to tool-interface development. Version 1 is now diagnostic/development
 material, not eligible for a new held-out claim after tuning. Preserve its sealed
 bytes, original partition/identity metadata, closed results, and consumed/unrun

@@ -26,7 +26,7 @@ from workspace import Workspace, WorkspaceError
 from workspace.npm import npm_test_prefix
 
 from .base import Tool, ToolError
-from .process import ProcessTimeoutError, command_environment, run_process
+from .process import ProcessTimeoutError, command_environment, command_executable, run_process
 from .registry import ToolRegistry
 
 log = logging.getLogger(__name__)
@@ -522,10 +522,7 @@ def build_code_tools(
             directory = workspace.resolve(prefix)
             if not directory.is_dir():
                 raise ToolError("npm prefix must be a directory inside the workspace")
-        # Use the existing Python execution path, even if PATH has a different python3.
-        if argv[0] == "python3":
-            argv[0] = "python"
-        executable = argv[0]
+        executable = argv[0] = command_executable(argv[0])
         if (
             shutil.which(
                 executable,

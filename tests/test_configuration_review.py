@@ -114,6 +114,7 @@ def test_matching_configuration_does_not_grant_resume_permission(
         ("coding_toolset", "no_plan_check", "settings.coding_toolset"),
         ("coding_prompt_profile", "compact", "prompt_version"),
         ("max_tool_calls_per_turn", 10, "settings.max_tool_calls_per_turn"),
+        ("report_after_verified_edit", True, "settings.report_after_verified_edit"),
         ("project_check_argv", ["pytest", "-q"], "project_check_sha256"),
         ("ollama_think", False, "ollama_think"),
     ],

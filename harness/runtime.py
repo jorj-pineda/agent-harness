@@ -347,6 +347,7 @@ async def run_configured_turn(
             max_identical_tool_calls=settings.max_identical_tool_calls,
             max_completion_retries=settings.max_completion_retries,
             required_check=settings.project_check_argv,
+            report_after_verified_edit=settings.report_after_verified_edit,
             on_event=on_event,
             trace=trace,
             on_budget_observation=on_budget_observation,

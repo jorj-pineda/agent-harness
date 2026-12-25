@@ -12,10 +12,16 @@ current direction, implementation sequence, milestone acceptance criteria, and
 deferred work. Start with its **First implementation sequence** and keep progress
 accurate. Complete the requested slice; do not silently expand into all milestones.
 
-`NEXT_STEPS.md`, `CODING_AGENT_PIVOT.md`, `COMPOSER_SUPER_PROMPT.md`, and portfolio
-sections in `CLAUDE.md` describe previous goals. Use them for historical context;
-this file and the roadmap govern new work when that context conflicts with the
-lower-tier-model direction. Explicit user instructions take precedence.
+Use [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) for current gate status.
+Treat portfolio material in `CLAUDE.md` and superseded plans in Git history as
+historical context. Explicit user instructions take precedence.
+
+## Product priorities
+
+Prioritize correct, independently accepted changes and completion within budget.
+Preserve user work and report failures honestly at every stage. Then optimize
+time, tokens, and setup effort. For each substantial feature, identify the
+observed problem and how you will measure the result.
 
 ## Architecture
 
@@ -51,6 +57,27 @@ small, explicit seams over framework migrations or speculative abstractions.
 - Do not add agents, semantic search, model judges, or a larger prompt merely
   because they are available. Use observed failures and evaluations to justify them.
 
+## Complexity and experiments
+
+- Reuse the runtime, evaluation runner, and existing profiles before adding
+  wrappers, storage, or new configuration variants. Remove obsolete experiments
+  once their outcomes and reproducible evidence links are recorded.
+- Before tuning prompts, tools, context, or recovery, describe a failure and
+  record a baseline. Freeze the revision, tasks, model, backend, settings,
+  budgets, repeat count, and acceptance criteria before live comparisons.
+- Change one variable at a time where practical. Report regressions, incomplete
+  attempts, and missing usage. Keep acceptance, completion, and observed checks
+  separate. Promote defaults only with comparative evidence.
+- Keep hidden checks out of model feedback. Never reuse a retired catalog for
+  a fresh held-out claim. Link historical reports to immutable revisions.
+
+## Release discipline
+
+Distinguish developer preview, supervised coding, and unattended use. Consult the
+checklist for the applicable gates. Record the tested revision and environment
+with each result. A successful walkthrough demonstrates a workflow only.
+Keep open gates visible when preparing a narrower release.
+
 ## Evaluations and tests
 
 Keep these three kinds of evidence separate:
@@ -82,8 +109,11 @@ When changing eval behavior, also run both scripted scenario sets and inspect th
 report labels. Use temporary report paths to avoid overwriting a user's results:
 
 ```sh
-uv run python -m evals.run --providers ollama,anthropic,openai --report /tmp/agent-harness-coding-report.md
-uv run python -m evals.run --scenarios evals/scenarios_support.yaml --providers ollama,anthropic,openai --report /tmp/agent-harness-support-report.md
+report_dir="$(mktemp -d /tmp/agent-harness-contracts.XXXXXX)"
+uv run python -m evals.run --providers ollama,anthropic,openai --check \
+  --report "$report_dir/coding.md"
+uv run python -m evals.run --scenarios evals/scenarios_support.yaml \
+  --providers ollama,anthropic,openai --check --report "$report_dir/support.md"
 ```
 
 If using `.venv/bin/pytest` directly, put `.venv/bin` on `PATH` as well: integration
@@ -103,7 +133,7 @@ user changes. Keep credentials out of model-visible traces and test artifacts.
 
 ### Commits and pull requests
 
-- Make frequent, small, cohesive commits so the history stays easy to review.
+- Commit only when requested. Keep authorized commits small and cohesive.
 - Jorge is the sole commit author. Use his configured Git identity; do not add
   Codex or another assistant as an author or co-author.
 - Codex assistance may be acknowledged in the PR description.
