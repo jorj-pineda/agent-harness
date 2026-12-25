@@ -13,8 +13,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  baseline:
-    name: Baseline gate
+  tests:
+    name: Tests (offline, shard ${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +36,25 @@ jobs:
         run: uv sync --extra dev
 
       - name: Tests (offline)
-        run: uv run pytest -m "not live"
+        run: >-
+          uv run --with pytest-shard==0.1.2 pytest -m "not live"
+          --shard-id ${{ matrix.shard }}
+          --num-shards ${{ strategy.job-total }}
+          --durations=10
+
+  quality:
+    name: Quality and coding scenarios
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --extra dev
 
       - name: Ruff
         run: uv run ruff check .
@@ -56,6 +78,22 @@ jobs:
           path: reports/coding-contract.md
           retention-days: 14
           if-no-files-found: warn
+
+  # Required status check: the name must match .github/branch-protection.json.
+  # always() is needed because a skipped required check counts as passing.
+  baseline:
+    name: Baseline gate
+    if: always()
+    needs: [tests, quality]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every baseline job to succeed
+        env:
+          TESTS: ${{ needs.tests.result }}
+          QUALITY: ${{ needs.quality.result }}
+        run: |
+          echo "tests=$TESTS quality=$QUALITY"
+          [ "$TESTS" = success ] && [ "$QUALITY" = success ]
 
   support-regression:
     name: Support scenarios (offline)
