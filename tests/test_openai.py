@@ -324,3 +324,21 @@ async def test_live_openai_chat() -> None:
         assert "gpt" in resp.model
     finally:
         await provider.aclose()
+
+
+async def test_empty_completion_choices_raise_provider_error():
+    client, _ = _completion_response(
+        {
+            "id": "empty",
+            "object": "chat.completion",
+            "created": 1,
+            "model": "fixture",
+            "choices": [],
+        }
+    )
+    provider = OpenAIProvider(api_key="test", model="fixture", http_client=client)
+    try:
+        with pytest.raises(ProviderError, match="no choices"):
+            await provider.chat([ChatMessage(role="user", content="hi")])
+    finally:
+        await provider.aclose()
