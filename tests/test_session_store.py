@@ -104,6 +104,11 @@ def test_run_identity_and_final_archive_commit_are_atomic(tmp_path: Path, monkey
             Settings(_env_file=None, ollama_model="gemma4:12b"), "ollama", ToolRegistry()
         )
         store.record_execution_profile(run.run_id, profile)
+        wrong_owner = session.model_copy(update={"user_id": "other"})
+        with pytest.raises(ValueError, match="identity does not match"):
+            store.finish_run(run.run_id, response, session=wrong_owner)
+        assert store.get(session.session_id).session.user_id == "dev"
+        assert store.get_run(run.run_id).status == "running"
         original_update = store._update_run
 
         def fail(record):
