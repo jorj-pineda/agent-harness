@@ -347,3 +347,25 @@ def test_namespace_review_filters_before_paging_and_survives_restart(tmp_path):
             assert client.get("/memory", params={"user_id": "dev", **extra}).status_code == 422
         assert client.get("/runs", params={"user_id": "dev"}).json() == []
     assert provider.calls == []
+
+
+def test_memory_ids_beyond_sqlite_integer_range_are_rejected(tmp_path):
+    body = {"user_id": "dev", "expected_fact_sha256": "0" * 64}
+    with TestClient(make_app(tmp_path, ScriptedProvider())) as api:
+        assert api.get("/memory", params={"user_id": "dev", "before_id": 2**63}).status_code == 422
+        assert api.get(f"/memory/{2**63}", params={"user_id": "dev"}).status_code == 422
+        assert api.request("DELETE", f"/memory/{2**63}", json=body).status_code == 422
+        assert (
+            api.put(f"/memory/{2**63}", json=body | {"replacement": "fixture"}).status_code == 422
+        )
+        assert (
+            api.put(
+                f"/memory/{2**63}/scope",
+                json=body | {"workspace_root": None, "expected_workspace_root": "/tmp/fixture"},
+            ).status_code
+            == 422
+        )
+        assert (
+            api.get("/memory", params={"user_id": "dev", "before_id": 2**63 - 1}).json()["notes"]
+            == []
+        )
