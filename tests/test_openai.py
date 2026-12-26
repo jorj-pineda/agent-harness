@@ -94,6 +94,41 @@ async def test_cassette_chat_http_error(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("arguments", ["[]", "null", "42", "", "{private-marker"])
+async def test_invalid_openai_tool_arguments_never_become_a_tool_call(arguments):
+    client, _ = _completion_response(
+        {
+            "id": "invalid",
+            "object": "chat.completion",
+            "created": 1,
+            "model": "fixture",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "tool_calls",
+                    "message": {
+                        "role": "assistant",
+                        "tool_calls": [
+                            {
+                                "id": "call",
+                                "type": "function",
+                                "function": {"name": "list_dir", "arguments": arguments},
+                            }
+                        ],
+                    },
+                }
+            ],
+        }
+    )
+    provider = OpenAIProvider(api_key="test", model="fixture", http_client=client)
+    try:
+        with pytest.raises(ProviderError, match="must be a JSON object") as error:
+            await provider.chat([ChatMessage(role="user", content="hi")])
+        assert "private-marker" not in str(error.value)
+    finally:
+        await provider.aclose()
+
+
 async def test_chat_plain_text_response() -> None:
     http_client, captured = _completion_response(
         {
