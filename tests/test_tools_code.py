@@ -5,7 +5,8 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -294,6 +295,22 @@ async def test_list_dir_lists_fixture_files(registry: ToolRegistry) -> None:
     names = {e["path"] for e in entries}
     assert "calc.py" in names
     assert "test_calc.py" in names
+
+
+async def test_list_dir_stops_at_entry_cap_before_sorting(tmp_path, monkeypatch):
+    def entries():
+        for name in ("b", "a", "overflow"):
+            yield SimpleNamespace(name=name)
+        pytest.fail("list_dir read past its first overflow entry")
+
+    scandir = MagicMock()
+    scandir.return_value.__enter__.return_value = entries()
+    monkeypatch.setattr("tools.code.os.scandir", scandir)
+    monkeypatch.setattr("tools.code.MAX_LIST_ENTRIES", 2)
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    with pytest.raises(ToolError, match="exceeded 2 entries"):
+        await reg.invoke("list_dir", {})
 
 
 async def test_tree_respects_depth(registry: ToolRegistry) -> None:
