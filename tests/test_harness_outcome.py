@@ -188,6 +188,13 @@ def test_harvest_patch_summary_formats_successful_writes() -> None:
     ]
 
 
+@pytest.mark.parametrize("invalid", [True, -1, "12", None])
+def test_patch_summary_omits_untrustworthy_byte_counts(invalid):
+    call = ToolCallRecord(name="write_file", result={"path": "a.py", "bytes_written": invalid})
+    assert harvest_patch_summary([call]) == ["a.py"]
+    assert harvest_files_touched([call]) == ["a.py"]
+
+
 def test_harvest_targeted_replacement_counts_as_file_edit() -> None:
     calls = [
         ToolCallRecord(

@@ -72,7 +72,7 @@ def harvest_patch_summary(tool_calls: list[ToolCallRecord]) -> list[str]:
             continue
         if call.name == REPLACE_TEXT_TOOL_NAME:
             summaries.append(f"{path} (replaced 1 text span)")
-        elif isinstance(bytes_written, int):
+        elif type(bytes_written) is int and bytes_written >= 0:
             summaries.append(f"{path} ({bytes_written} bytes written)")
         else:
             summaries.append(path)
