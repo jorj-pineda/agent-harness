@@ -131,3 +131,12 @@ async def test_invoke_times_out_slow_async_tool() -> None:
     reg = _registry_with(slow)
     with pytest.raises(ToolError, match="timed out"):
         await reg.invoke("t", {"value": 1}, timeout=0.05)
+
+
+@pytest.mark.parametrize("deadline_seconds", [-1, 0, True, float("nan"), float("inf")])
+async def test_invalid_tool_deadline_does_not_dispatch(deadline_seconds):
+    async def unexpected(_args):
+        pytest.fail("invalid deadline dispatched a tool")
+
+    with pytest.raises(ToolError, match="finite and positive"):
+        await _registry_with(unexpected).invoke("t", {"value": 1}, timeout=deadline_seconds)
