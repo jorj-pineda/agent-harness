@@ -141,3 +141,12 @@ async def test_real_npm_script_failure_then_edit_and_exact_check_through_shared_
     assert json.dumps(argv) in provider.calls[0][0][0].content
     assert (root / "user.txt").read_text() == "pre-existing work\n"
     assert (package / "value.cjs").read_text() == "module.exports = 2;\n"
+
+
+@pytest.mark.parametrize(
+    "argv", [["npm", "run", "test:run", "--", "fixture\r"], ["pytest", "fixture\r"]]
+)
+def test_verification_rejects_carriage_returns_in_config_and_evidence(argv):
+    assert not is_verification_command(argv)
+    with pytest.raises(ValidationError, match="single-line argv list"):
+        Settings(_env_file=None, project_check_argv=argv)
