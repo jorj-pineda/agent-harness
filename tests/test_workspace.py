@@ -47,3 +47,8 @@ def test_workspace_rejects_ignored_paths(tmp_path: Path) -> None:
 def test_relative_str_returns_posix_path() -> None:
     ws = Workspace(root=FIXTURE_REPO)
     assert ws.relative_str(ws.resolve("calc.py")) == "calc.py"
+
+
+def test_workspace_rejects_embedded_null_before_resolution(tmp_path: Path) -> None:
+    with pytest.raises(WorkspaceError, match="null character"):
+        Workspace(root=tmp_path).resolve("file\x00name", must_exist=False)
