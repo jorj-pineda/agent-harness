@@ -168,14 +168,15 @@ def _response_from_ollama(
 ) -> ProviderResponse:
     message = payload.get("message", {}) or {}
     raw_tool_calls = message.get("tool_calls") or []
-    tool_calls = [
-        ToolCall(
-            id=f"call_{uuid.uuid4().hex[:12]}",
-            name=tc["function"]["name"],
-            arguments=tc["function"].get("arguments", {}) or {},
+    tool_calls: list[ToolCall] = []
+    for raw_call in raw_tool_calls:
+        function = raw_call["function"]
+        arguments = function.get("arguments", {})
+        if not isinstance(arguments, dict):
+            raise ProviderError("Ollama tool arguments must be a JSON object")
+        tool_calls.append(
+            ToolCall(id=f"call_{uuid.uuid4().hex[:12]}", name=function["name"], arguments=arguments)
         )
-        for tc in raw_tool_calls
-    ]
 
     finish: FinishReason
     if payload.get("done_reason") == "length":
