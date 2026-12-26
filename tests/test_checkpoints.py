@@ -3,8 +3,9 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
-from harness.checkpoints import capture_checkpoint
+from harness.checkpoints import CheckpointRecord, capture_checkpoint
 from harness.session_store import SessionStore
 from harness.state import Session
 
@@ -113,3 +114,12 @@ def test_failed_blob_insert_rolls_back_metadata_and_contents(tmp_path: Path):
     assert store.list_checkpoints(session.session_id, limit=10, offset=0) == []
     assert (root / "a").read_bytes() == b"original"
     store.close()
+
+
+@pytest.mark.parametrize("field", ["file_count", "byte_count"])
+def test_checkpoint_record_refuses_counts_at_odds_with_manifest(tmp_path, field):
+    (tmp_path / "source.txt").write_text("original")
+    metadata = capture_checkpoint(tmp_path, "session").record.model_dump()
+    metadata[field] += 1
+    with pytest.raises(ValidationError, match="counts do not match"):
+        CheckpointRecord.model_validate(metadata)
