@@ -723,7 +723,7 @@ def _register_routes(app: FastAPI) -> None:
         request: Request,
         user_id: str = Query(min_length=1),
         limit: int = Query(default=50, ge=1, le=100),
-        offset: int = Query(default=0, ge=0),
+        offset: int = Query(default=0, ge=0, le=2**63 - 1),
     ) -> list[SessionSummary]:
         """List committed review snapshots for this user (newest first)."""
         return _session_store(request.app.state.components).list(
@@ -804,7 +804,7 @@ def _register_routes(app: FastAPI) -> None:
         request: Request,
         user_id: str = Query(min_length=1),
         limit: int = Query(default=50, ge=1, le=100),
-        offset: int = Query(default=0, ge=0),
+        offset: int = Query(default=0, ge=0, le=2**63 - 1),
     ) -> list[CheckpointSummary]:
         components: Components = request.app.state.components
         _lookup_archive(components, session_id, user_id)
@@ -1005,7 +1005,7 @@ def _register_routes(app: FastAPI) -> None:
         session_id: str | None = Query(default=None, min_length=1),
         request_id: RequestId | None = None,
         limit: int = Query(default=50, ge=1, le=100),
-        offset: int = Query(default=0, ge=0),
+        offset: int = Query(default=0, ge=0, le=2**63 - 1),
     ) -> list[RunRecord]:
         return _session_store(request.app.state.components).list_runs(
             user_id,
