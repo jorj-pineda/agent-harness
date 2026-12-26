@@ -90,7 +90,7 @@ def load_repository_instructions(root: str | None, *, enabled: bool) -> Reposito
         return unavailable("unsafe_or_unreadable")
     try:
         root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except OSError:
+    except (OSError, ValueError):
         return unavailable("unsafe_or_unreadable")
     try:
         opened_root = os.fstat(root_fd)

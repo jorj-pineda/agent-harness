@@ -234,3 +234,11 @@ async def test_disposable_evaluator_uses_same_instructions_and_records_identity(
     assert result.runtime_config["load_root_agents"] is True
     assert result.runtime_config["repository_instructions"]["status"] == "loaded"
     assert not result.passed  # Independent acceptance rejects unchanged fixture.
+
+
+def test_invalid_root_path_reports_unavailable_instructions():
+    result = load_repository_instructions("/fixture\x00private", enabled=True)
+    assert result.review.status == "unavailable"
+    assert result.review.issue == "unsafe_or_unreadable"
+    assert result.text is None
+    assert "private" not in result.review.model_dump_json()
