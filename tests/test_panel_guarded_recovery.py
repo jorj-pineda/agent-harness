@@ -87,7 +87,16 @@ const bypass=async panel=>{
   assert.match(p.get('recovery-submit-results').textContent,/Completion: unknown; checks: unknown; lifecycle: running/);
   assert(p.context.recoverySubmitPanel.blocksWork());await bypass(p);
   // Cancellation targets only the validated fork and does not imply final cleanup.
-  next={status:'requested'};await p.get('cancel-recovery').fire('click');
+  for(const [httpStatus,detail] of [[200,'accepted'],[202,' ']]){
+    const before=p.calls.length;
+    next=()=>({ok:true,status:httpStatus,text:async()=>JSON.stringify({status:'requested',detail})});
+    await p.get('cancel-recovery').fire('click');
+    assert.equal(p.calls.length,before+1);
+    assert.match(p.get('recovery-submit-status').textContent,/unconfirmed/);
+    assert(!p.get('cancel-recovery').disabled);
+  }
+  next=()=>({ok:true,status:202,text:async()=>JSON.stringify({status:'requested',detail:'accepted'})});
+  await p.get('cancel-recovery').fire('click');
   assert.equal(p.calls.at(-1).url,`/sessions/${data.running.request.session_id}/cancel`);
   assert.deepEqual(JSON.parse(p.calls.at(-1).options.body),{user_id:'dev'});
   assert.match(p.get('recovery-submit-status').textContent,/still be settling/);

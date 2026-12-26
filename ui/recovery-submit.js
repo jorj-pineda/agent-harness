@@ -113,9 +113,9 @@
     const open = node("button", "Open saved run review"); open.addEventListener("click", () => inspectRun(record.run_id)); card.appendChild(open);
     ui["recovery-submit-results"].replaceChildren(card);
   }
-  async function read(path, options, signal) {
+  async function read(path, options, signal, expectedStatus = null) {
     const response = await fetch(path, { ...options, signal });
-    if (!response.ok) throw new Error("unconfirmed-response");
+    if (!response.ok || (expectedStatus !== null && response.status !== expectedStatus)) throw new Error("unconfirmed-response");
     const text = await response.text();
     if (bytes(text) > 4 * 1024 * 1024) throw new Error("oversized-response");
     return JSON.parse(text);
@@ -132,8 +132,9 @@
     try {
       const post = body => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       if (kind === "cancel") {
-        const result = await read(`/sessions/${encodeURIComponent(lastRecord.request.session_id)}/cancel`, post({ user_id: userId }), controller.signal);
-        if (result.status !== "requested") throw new Error("unconfirmed-cancel");
+        const result = await read(`/sessions/${encodeURIComponent(lastRecord.request.session_id)}/cancel`, post({ user_id: userId }), controller.signal, 202);
+        if (result?.status !== "requested" || typeof result.detail !== "string" ||
+            !result.detail.trim()) throw new Error("unconfirmed-cancel");
         cancelRequested = true; status("Cancellation requested; owned work may still be settling. Check saved recovery explicitly for final evidence.");
       } else {
         const data = kind === "post"
