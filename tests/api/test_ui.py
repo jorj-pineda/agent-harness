@@ -44,6 +44,17 @@ def test_mount_does_not_shadow_api_routes(harness: Harness) -> None:
     assert chat.json()["answer"] == "ok"
 
 
+def test_unresolvable_workspace_root_returns_error_without_creating_session(
+    harness: Harness,
+) -> None:
+    response = harness.client.post(
+        "/sessions", json={"user_id": "u-ui", "workspace_root": "/private\x00marker"}
+    )
+    assert response.status_code == 400
+    assert "marker" not in response.text
+    assert harness.client.get("/sessions", params={"user_id": "u-ui"}).json() == []
+
+
 def test_openapi_still_reachable(harness: Harness) -> None:
     """FastAPI's own routes resolve ahead of the `/` mount."""
     resp = harness.client.get("/openapi.json")

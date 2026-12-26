@@ -1806,8 +1806,14 @@ def _resolve_workspace_root(raw: str | None) -> str | None:
     """Resolve an optional client path to an absolute directory for the session."""
     if raw is None:
         return None
-    resolved = Path(raw).expanduser().resolve()
-    if not resolved.is_dir():
+    try:
+        resolved = Path(raw).expanduser().resolve()
+        is_directory = resolved.is_dir()
+    except (OSError, RuntimeError, ValueError):
+        raise HTTPException(
+            status_code=400, detail="workspace_root could not be resolved"
+        ) from None
+    if not is_directory:
         raise HTTPException(
             status_code=400,
             detail=f"workspace_root is not a directory: {resolved}",
