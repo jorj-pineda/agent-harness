@@ -95,6 +95,23 @@ def test_read_file_yields_file_line_citations_and_high_confidence() -> None:
     assert result.escalated is False
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"path": "empty.py", "start_line": 1, "end_line": 0},
+        {"path": "missing-range.py"},
+        {"path": "invalid.py", "start_line": True, "end_line": 2},
+        {"path": None, "start_line": 1, "end_line": 2},
+    ],
+)
+def test_file_read_without_valid_coordinates_cannot_produce_citations(data):
+    result = Grounder(escalation_threshold=0.5).ground(
+        answer="review", tool_calls=[_read_file_call(data)]
+    )
+    assert result.citations == []
+    assert result.confidence == 0.0
+
+
 def test_grep_repo_yields_single_line_citations() -> None:
     g = Grounder(escalation_threshold=0.5)
     hits = [
