@@ -123,6 +123,16 @@ async def test_invoke_passes_through_tool_error_from_tool() -> None:
         await reg.invoke("t", {"value": 1})
 
 
+async def test_inner_timeout_does_not_claim_the_invocation_deadline_expired():
+    async def tool(_args):
+        raise TimeoutError("private marker")
+
+    reg = _registry_with(tool)
+    with pytest.raises(ToolError, match="before its deadline") as error:
+        await reg.invoke("t", {"value": 1}, timeout=1)
+    assert "private marker" not in str(error.value)
+
+
 async def test_invoke_times_out_slow_async_tool() -> None:
     async def slow(args: _Args) -> int:
         await asyncio.sleep(1.0)

@@ -69,11 +69,14 @@ class ToolRegistry:
         effective_timeout = timeout if timeout is not None else tool.timeout_seconds
         if effective_timeout is None:
             effective_timeout = DEFAULT_INVOKE_TIMEOUT_S
+        deadline = asyncio.timeout(effective_timeout)
         try:
-            async with asyncio.timeout(effective_timeout):
+            async with deadline:
                 return await _execute_and_settle(tool, validated)
         except TimeoutError as exc:
-            raise ToolError(f"Tool {name!r} timed out after {effective_timeout}s") from exc
+            if deadline.expired():
+                raise ToolError(f"Tool {name!r} timed out after {effective_timeout}s") from exc
+            raise ToolError(f"Tool {name!r} reported a timeout before its deadline") from exc
         except ToolError:
             raise
         except Exception as exc:
