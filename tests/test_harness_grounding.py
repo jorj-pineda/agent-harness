@@ -109,6 +109,20 @@ def test_grep_repo_yields_single_line_citations() -> None:
     assert result.escalated is False
 
 
+def test_malformed_grep_coordinates_do_not_hide_valid_hits():
+    hits = [
+        {"path": "invalid.py", "line": None},
+        {"path": "wrong.py", "line": True},
+        {"path": "zero.py", "line": 0},
+        {"path": "valid.py", "line": 2},
+    ]
+    result = Grounder(escalation_threshold=0.5).ground(
+        answer="review", tool_calls=[_grep_call(hits)]
+    )
+    assert result.citations == ["valid.py:2"]
+    assert result.confidence == pytest.approx(GREP_HIT_EVIDENCE_SCORE)
+
+
 def test_empty_grep_with_no_rag_escalates() -> None:
     g = Grounder(escalation_threshold=0.5)
 
