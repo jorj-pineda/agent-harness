@@ -155,7 +155,9 @@ def _response_from_anthropic(
         if isinstance(block, TextBlock):
             text_parts.append(block.text)
         elif isinstance(block, ToolUseBlock):
-            arguments = dict(block.input) if isinstance(block.input, dict) else {}
+            if not isinstance(block.input, dict):
+                raise ProviderError("Anthropic tool input must be a JSON object")
+            arguments = dict(block.input)
             tool_calls.append(ToolCall(id=block.id, name=block.name, arguments=arguments))
 
     finish: FinishReason = _STOP_REASON_MAP.get(message.stop_reason or "", "error")
