@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from harness.context import (
     MESSAGE_OVERHEAD_TOKENS,
     BudgetStop,
@@ -137,3 +139,13 @@ def test_context_refusal_details_and_unrelated_stops_remain_distinct() -> None:
     overrun = TokenBudget(max_total=100)
     overrun.record(TokenUsage(prompt_tokens=101, completion_tokens=1), 1)
     assert overrun.after_response(wants_tools=True).request_block is None
+
+
+@pytest.mark.parametrize("ratio", [0, True, 9, float("inf"), float("nan")])
+def test_invalid_ratio_is_rejected_at_all_estimator_entry_points(ratio):
+    with pytest.raises(ValueError, match="finite and between 1 and 8"):
+        TokenBudget(bytes_per_token=ratio)
+    with pytest.raises(ValueError, match="finite and between 1 and 8"):
+        estimate_message_tokens([], bytes_per_token=ratio)
+    with pytest.raises(ValueError, match="finite and between 1 and 8"):
+        estimate_tool_tokens([], bytes_per_token=ratio)
