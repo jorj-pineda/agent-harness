@@ -97,9 +97,18 @@ class OllamaProvider:
             )
             raise ProviderError(f"Ollama chat request failed: {exc}", failure=failure) from exc
         latency_ms = (time.perf_counter() - start) * 1000
-        return _response_from_ollama(
-            response.json(), fallback_model=self._model, latency_ms=latency_ms
-        )
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        if not isinstance(payload, dict) or not isinstance(payload.get("message"), dict):
+            raise ProviderError(
+                "Ollama chat returned an invalid message envelope",
+                failure=ProviderFailure(
+                    call_observation=ProviderCallObservation(duration_ms=latency_ms)
+                ),
+            )
+        return _response_from_ollama(payload, fallback_model=self._model, latency_ms=latency_ms)
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         try:
