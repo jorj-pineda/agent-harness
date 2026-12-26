@@ -1160,7 +1160,10 @@ def _register_routes(app: FastAPI) -> None:
         """Read committed tool metadata only; never replays or repairs execution."""
         components: Components = request.app.state.components
         _lookup_run(components, run_id, user_id)
-        return _session_store(components).get_tool_progress(run_id)
+        try:
+            return _session_store(components).get_tool_progress(run_id)
+        except (ValueError, sqlite3.Error) as exc:
+            raise HTTPException(status_code=503, detail="Saved tool progress unavailable.") from exc
 
     @app.get("/runs/{run_id}", response_model=RunRecord)
     async def inspect_run(
