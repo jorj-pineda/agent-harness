@@ -10,6 +10,7 @@ check records, and workspace diffs provide separate observed run evidence.
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Iterable
 from typing import Any
 
@@ -121,7 +122,18 @@ class Grounder:
             if call.error is not None or not isinstance(call.result, list):
                 continue
             for hit in call.result:
-                if isinstance(hit, dict) and "chunk_id" in hit and "score" in hit:
+                if not isinstance(hit, dict):
+                    continue
+                chunk_id, score = hit.get("chunk_id"), hit.get("score")
+                if not isinstance(chunk_id, str) or not chunk_id:
+                    continue
+                if isinstance(score, bool) or not isinstance(score, (int, float)):
+                    continue
+                try:
+                    finite = math.isfinite(score)
+                except OverflowError:
+                    continue
+                if finite:
                     yield hit
 
     def _collect_code_hits(
