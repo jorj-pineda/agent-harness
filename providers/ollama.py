@@ -10,6 +10,7 @@ tool_calls. We synthesize one so the harness can thread tool results back.
 
 from __future__ import annotations
 
+import math
 import time
 import uuid
 from typing import Any, Literal
@@ -112,11 +113,27 @@ class OllamaProvider:
             raise ProviderError(
                 f"Ollama embed request failed: {exc}", failure=_http_failure(exc)
             ) from exc
-        data: dict[str, Any] = response.json()
-        embeddings = data.get("embeddings")
-        if not isinstance(embeddings, list):
-            raise ProviderError(f"Ollama embed returned unexpected payload: {data!r}")
-        return [list(map(float, vec)) for vec in embeddings]
+        try:
+            data = response.json()
+            embeddings = data.get("embeddings") if isinstance(data, dict) else None
+            if not isinstance(embeddings, list) or len(embeddings) != len(texts):
+                raise ValueError
+            vectors: list[list[float]] = []
+            for row in embeddings:
+                if (
+                    not isinstance(row, list)
+                    or not row
+                    or (vectors and len(row) != len(vectors[0]))
+                    or any(type(value) not in (float, int) for value in row)
+                ):
+                    raise ValueError
+                vector = list(map(float, row))
+                if not all(map(math.isfinite, vector)):
+                    raise ValueError
+                vectors.append(vector)
+        except (ValueError, OverflowError):
+            raise ProviderError("Ollama embed returned invalid vectors") from None
+        return vectors
 
 
 def _http_failure(exc: httpx.HTTPError) -> ProviderFailure:
