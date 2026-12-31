@@ -779,7 +779,7 @@ def _file_excerpt(text: str) -> str:
 
 def _python_syntax_error(source: str) -> SyntaxError | None:
     try:
-        ast.parse(source)
+        ast.parse(source.removeprefix("\ufeff"))
     except SyntaxError as exc:
         return exc
     except (ValueError, RecursionError, MemoryError):
@@ -800,7 +800,12 @@ def _has_stray_literal_newline(source: str, start: int, end: int) -> bool:
     lines = re.split(r"(?<=\n)|(?<=\r)(?!\n)", source)
     line_start = sum(map(len, lines[: error.lineno - 1]))
     line_end = line_start + len(lines[error.lineno - 1])
-    return "\\n" in source[max(start, line_start) : min(end, line_end)]
+    if "\\n" not in source[max(start, line_start) : min(end, line_end)]:
+        return False
+    # If the error survives without this span's backslash-n, the file already had it.
+    masked = source[:start] + source[start:end].replace("\\n", "  ") + source[end:]
+    remaining = _python_syntax_error(masked)
+    return remaining is None or (remaining.msg, remaining.lineno) != (error.msg, error.lineno)
 
 
 def _literal_newline_error(before: str, old_text: str, new_text: str) -> str:
@@ -810,8 +815,11 @@ def _literal_newline_error(before: str, old_text: str, new_text: str) -> str:
         "breaks in new_text."
     )
     suggestion = new_text.replace("\\n", "\n")
+    # Suggest only if no backslash-n can belong to a string or comment.
+    outside_plain_strings = re.sub(r"""'[^'"\\#]*'|"[^'"\\#]*\"""", "", new_text)
     if (
-        len(suggestion) > MAX_MISMATCH_EXCERPT_CHARS
+        re.search(r"""['"#]""", outside_plain_strings)
+        or len(suggestion) > MAX_MISMATCH_EXCERPT_CHARS
         or _python_syntax_error(before.replace(old_text, suggestion, 1)) is not None
     ):
         return message
