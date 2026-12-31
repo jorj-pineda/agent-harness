@@ -29,6 +29,16 @@ INVALID_TOOL_ARGUMENTS = (
     "Resend the call with every argument inside a single JSON object."
 )
 
+# Pydantic cannot serialize a saved session much deeper than 200 levels.
+MAX_ARGUMENT_NESTING = 64
+
+
+def _nesting(value: object) -> int:
+    if not isinstance(value, dict | list):
+        return 0
+    children = value.values() if isinstance(value, dict) else value
+    return 1 + max(map(_nesting, children), default=0)
+
 
 class ToolCall(BaseModel):
     """A tool invocation requested by the model.
@@ -54,7 +64,9 @@ class ToolCall(BaseModel):
             parsed = json.loads(arguments) if isinstance(arguments, str) else arguments
             # The call is sent back as history, so it must survive strict JSON and UTF-8.
             json.dumps(parsed, allow_nan=False, ensure_ascii=False).encode()
-        except ValueError:
+            if _nesting(parsed) > MAX_ARGUMENT_NESTING:
+                parsed = None
+        except (ValueError, RecursionError):
             parsed = None
         if isinstance(parsed, dict):
             return cls(id=id, name=name, arguments=parsed)

@@ -90,6 +90,9 @@ async def _turn(
         # Parses in Python, but could not be sent back to the provider as history.
         ("openai", '{"path": NaN}', '{"path": "."}'),
         ("ollama", '{"path": 1e999}', {"path": "."}),
+        ("openai", "[" * 200_000, '{"path": "."}'),
+        ("openai", '{"x": ' + "[" * 260 + "]" * 260 + "}", '{"path": "."}'),
+        ("ollama", '{"x": ' + "[" * 260 + "]" * 260 + "}", {"path": "."}),
         ("ollama", '{"path": "\\ud800"}', {"path": "."}),
     ],
 )
@@ -103,6 +106,7 @@ async def test_malformed_arguments_are_reported_and_the_model_can_retry(
     assert rejected.error is not None and "not executed" in rejected.error
     assert retried.result == [{"path": "a.py", "kind": "file"}]
     assert "single JSON object" in requests[1]["messages"][-1]["content"]
+    response.model_dump_json()
 
 
 async def test_different_malformed_calls_do_not_block_the_corrected_one(tmp_path: Path) -> None:
