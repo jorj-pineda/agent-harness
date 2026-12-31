@@ -59,6 +59,23 @@ def test_call_observation_holds_thinking_size_and_not_its_text():
     assert "private" not in response.call_observation.model_dump_json()
 
 
+@pytest.mark.parametrize(
+    ("ending", "finish_reason"),
+    [
+        ({"done": False}, "error"),
+        ({"done": True, "done_reason": "stop"}, "stop"),
+        ({"done": True}, "stop"),
+        ({}, "stop"),
+    ],
+)
+def test_reply_the_server_left_unfinished_is_an_error(ending, finish_reason):
+    response = _response_from_ollama(
+        {"message": {"content": "partial"}, **ending}, fallback_model="local", latency_ms=1.0
+    )
+    assert response.finish_reason == finish_reason
+    assert response.content == "partial"
+
+
 def test_tool_finish_stays_distinct_from_native_terminal_reason():
     response = _response_from_ollama(
         {
