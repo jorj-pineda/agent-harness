@@ -952,9 +952,11 @@ def _existing_test_files(tokens: list[str], workspace: Workspace) -> list[str]:
         try:
             target = workspace.resolve(token, must_exist=True)
             relative = workspace.relative_str(target)
-            if target.is_file() and not relative.startswith("-"):
+            # pytest treats a leading "@" as an argument file and "-" as an option.
+            if target.is_file() and re.fullmatch(r"[\w.][\w./-]*", relative):
                 files.append(relative)
-        except (WorkspaceError, OSError, ValueError):
+        except (WorkspaceError, OSError, ValueError, RuntimeError):
+            # Python 3.11 and 3.12 raise RuntimeError for a symlink loop.
             continue
     return files
 
