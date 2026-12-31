@@ -97,7 +97,9 @@ async def _execute_and_settle(tool: Tool, validated: BaseModel) -> Any:
     Further cancellation of the caller cannot abandon that cleanup. Deadlines
     may therefore be exceeded; they do not imply hard execution-time bounds.
     """
-    is_async = inspect.iscoroutinefunction(tool.fn)
+    is_async = inspect.iscoroutinefunction(tool.fn) or inspect.iscoroutinefunction(
+        type(tool.fn).__call__
+    )
     task = asyncio.create_task(
         tool.fn(validated) if is_async else asyncio.to_thread(tool.fn, validated)
     )
