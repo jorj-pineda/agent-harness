@@ -48,7 +48,7 @@ def test_empty_response_retains_field_presence_without_inventing_usage(
     assert "private" not in observation.model_dump_json()
 
 
-def test_thinking_is_observed_by_size_and_never_by_text():
+def test_call_observation_holds_thinking_size_and_not_its_text():
     response = _response_from_ollama(
         {"message": {"content": "", "thinking": "private idea"}, "done_reason": "length"},
         fallback_model="local",

@@ -356,13 +356,19 @@ async def test_truncated_blank_response_keeps_finish_reason_and_does_not_retry()
 
 
 @pytest.mark.parametrize(
-    ("content", "thinking_chars", "names_thinking"),
-    [("", 9000, True), ("", 0, False), ("", None, False), ("partial answer", 9000, False)],
+    ("content", "tool_calls", "thinking_chars", "names_thinking"),
+    [
+        ("", [], 9000, True),
+        ("", [], 0, False),
+        ("", [], None, False),
+        ("partial answer", [], 9000, False),
+        ("", [ToolCall(id="edit", name="write_file", arguments={"path": "a.py"})], 9000, False),
+    ],
 )
 async def test_truncated_reply_says_when_it_held_only_hidden_thinking(
-    content: str, thinking_chars: int | None, names_thinking: bool
+    content: str, tool_calls: list[ToolCall], thinking_chars: int | None, names_thinking: bool
 ) -> None:
-    reply = _response(content=content, finish_reason="length").model_copy(
+    reply = _response(content=content, tool_calls=tool_calls, finish_reason="length").model_copy(
         update={
             "call_observation": ProviderCallObservation(
                 duration_ms=1.0, thinking_chars=thinking_chars
