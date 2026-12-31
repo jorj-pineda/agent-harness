@@ -564,7 +564,7 @@ def _register_routes(app: FastAPI) -> None:
         request: Request,
         user_id: str = Query(min_length=1),
         limit: int = Query(default=20, ge=1, le=50),
-        before_id: int | None = Query(default=None, ge=1),
+        before_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
         namespace: Literal["all", "global", "workspace"] = Query(default="all"),
         workspace_root: str | None = Query(default=None),
     ) -> MemoryPage:
@@ -586,8 +586,10 @@ def _register_routes(app: FastAPI) -> None:
         fact_id: int, request: Request, user_id: str = Query(min_length=1)
     ) -> MemoryNoteDetail:
         """Read one complete owned note; oversized legacy notes retain previews only."""
-        if fact_id < 1:
-            raise HTTPException(status_code=422, detail="fact_id must be positive")
+        if not 1 <= fact_id <= 2**63 - 1:
+            raise HTTPException(
+                status_code=422, detail="fact_id must be a positive signed 64-bit integer."
+            )
         try:
             fact = request.app.state.components.fact_store.get_for_review(user_id, fact_id)
         except FactTooLargeError as exc:
@@ -607,8 +609,10 @@ def _register_routes(app: FastAPI) -> None:
         fact_id: int, req: DeleteMemoryRequest, request: Request
     ) -> DeleteMemoryResponse:
         """Delete this owner's note only if its content hash still matches the review."""
-        if fact_id < 1:
-            raise HTTPException(status_code=422, detail="fact_id must be positive.")
+        if not 1 <= fact_id <= 2**63 - 1:
+            raise HTTPException(
+                status_code=422, detail="fact_id must be a positive signed 64-bit integer."
+            )
         try:
             deleted = request.app.state.components.fact_store.delete(
                 req.user_id,
@@ -635,8 +639,10 @@ def _register_routes(app: FastAPI) -> None:
         fact_id: int, req: CorrectMemoryRequest, request: Request
     ) -> CorrectMemoryResponse:
         """Replace this owner's reviewed note; never modifies archived evidence."""
-        if fact_id < 1:
-            raise HTTPException(status_code=422, detail="fact_id must be positive.")
+        if not 1 <= fact_id <= 2**63 - 1:
+            raise HTTPException(
+                status_code=422, detail="fact_id must be a positive signed 64-bit integer."
+            )
         try:
             note = request.app.state.components.fact_store.correct(
                 req.user_id,
@@ -667,8 +673,10 @@ def _register_routes(app: FastAPI) -> None:
         fact_id: int, req: ReclassifyMemoryRequest, request: Request
     ) -> ReclassifyMemoryResponse:
         """Explicitly move one owned note using reviewed content and source scope."""
-        if fact_id < 1:
-            raise HTTPException(status_code=422, detail="fact_id must be positive")
+        if not 1 <= fact_id <= 2**63 - 1:
+            raise HTTPException(
+                status_code=422, detail="fact_id must be a positive signed 64-bit integer."
+            )
         try:
             note = request.app.state.components.fact_store.reclassify(
                 req.user_id,
