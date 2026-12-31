@@ -1034,6 +1034,23 @@ async def test_blocked_python_command_names_a_pytest_command_that_runs(
     assert (await reg.invoke("run_command", command))["success"] is True
 
 
+@pytest.mark.parametrize("name", ["@a_test.py", "-a_test.py", "test_a\nb.py", "test_loop.py"])
+async def test_blocked_python_command_never_suggests_an_unsafe_path(
+    tmp_path: Path, name: str
+) -> None:
+    target = tmp_path / name
+    if name == "test_loop.py":
+        target.symlink_to(target)
+    else:
+        target.write_text("", encoding="utf-8")
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    with pytest.raises(ToolError, match="is only allowed as") as error:
+        await reg.invoke("run_command", {"argv": ["python3", name]})
+    assert str(error.value).endswith('{"argv": ["python3", "-m", "pytest"]}')
+    assert str(tmp_path) not in str(error.value)
+
+
 @pytest.mark.parametrize("token", ["", "a\nb", "a\x00b"])
 async def test_run_command_still_rejects_malformed_pytest_tokens(
     tmp_path: Path, token: str
