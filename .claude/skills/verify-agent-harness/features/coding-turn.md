@@ -41,6 +41,7 @@ To drive `turn-edit-recovery`, start from a fresh `up`:
 - **Check the rejected edit.** Run `$V browser text '#messages'`. It shows one `replace_text` error containing `only in whitespace`, then a second `replace_text` that succeeds.
 - **Capture the panel.** Run `$V browser shot edit-recovery`.
 - **Confirm the edit.** Run `$V exec -- grep -n '    return a / b' calc.py` and `$V exec -- python -m pytest -q`. Both exit 0.
+- **Check an escaped line break.** Repeat from a fresh `up` with `escape divide`. The rejected edit's error contains `new_text contains the two characters backslash and n`, and `calc.py` ends with `return quotient`.
 
 ## Gotchas
 
