@@ -48,35 +48,41 @@ replies by time.
 | `emit_plan` | 7 | The list of steps was never closed |
 
 - The harness blocks `python3 -c`, so those 29 calls would have been refused with a useful error.
-  The model got "Your final reply was empty" instead.
+  In 19 of those runs the model was told "Your final reply was empty" instead. The other 10 had no
+  steps left.
 - All 10 `pytest` calls came from the scripted runs with the old blocked-command error. None came
   from the matching runs with the new error, which names the exact command.
-- 36 of the 46 runs carried on after the existing retry. The other 10 had no steps left.
-- 44 of the 46 runs passed their task tests, but only 16 finished cleanly. Of the 190 runs with no
-  empty reply, 105 finished cleanly. The tasks differ, so this does not prove the drops cost finishes.
+- In total, 36 of the 46 runs carried on after the existing retry. The other 10 had no steps left.
+- 44 of the 46 runs passed their task tests, but only 16 ended as completed. Of the 181 runs with no
+  empty reply of any kind, 105 ended as completed. The tasks differ, so this does not prove that
+  dropped calls stop runs from completing.
 
-**6 were replies Ollama gave up on.** All six came from `retry_after_seconds`, and all six runs
+**6 were replies Ollama left unfinished.** All six came from `retry_after_seconds`, and all six runs
 failed. The replies had no finish reason and no token counts. In Ollama's source, that happens when
-one token repeats more than 30 times: it stops and returns HTTP 200 with `done: false`. The cause is
-inferred, because Ollama logs it only at debug level. The harness used to record these as normal
-replies. It now reports that the model server stopped before finishing.
+it receives more than 30 matching chunks of text in a row, or when its model process ends the stream
+early. Either way it returns HTTP 200 with `done: false`. The saved runs cannot show which happened.
+The harness already marked these runs incomplete, but blamed missing token counts. It now reports
+that the model server stopped before finishing, and never runs tool calls from such a reply.
 
 ### What could recover a dropped call
 
-A missing answer and tool call is a strong hint but not proof, and the token count cannot separate a
-lost call from hidden thinking. By Ollama's source, a request with `logprobs: true` also returns
-every generated token, including those of a dropped call. The harness could then tell the model which
-call was unreadable. We have not tried this on a live model.
+An empty reply is a strong hint of a dropped call, but not proof. The token count cannot separate a
+lost call from hidden thinking. Two changes are worth testing, and neither has been tried on a live
+model:
 
-The smallest test needs about 45 minutes of local model time and no full runs. All 52 requests that
-led to an empty reply can be rebuilt from the saved runs and match their recorded hashes.
+- **A clearer retry message.** It would say that the reply had no text or readable tool call, and
+  that no tool ran. This needs nothing new from Ollama.
+- **Naming the lost call.** By Ollama's source, a request with `logprobs: true` should also return
+  the text chunks behind a dropped call, so the harness could say which call was unreadable.
 
-1. Resend the 10 `pytest` requests with `logprobs` on. Continue only if the reply still drops the
-   call and its tokens contain the call text. The saved replies took 6.5 minutes in total.
-2. For the 36 runs that carried on, resend the next request with a message saying that the call was
-   unreadable and did not run. Compare each reply with the saved one. The saved ones took 29 minutes.
-3. Adopt the change only if more replies make a readable call that moves the task on, and turning on
-   `logprobs` does not slow replies noticeably.
+The smallest test takes about an hour of local model time and no full runs. Every request can be
+rebuilt from the saved runs and matches its recorded hash.
+
+1. For the 36 runs that carried on, send the retry request twice: once with today's message and once
+   with the clearer one. Change only the message. The 36 saved replies took 29 minutes in total.
+2. Adopt the clearer message if more replies make a readable call that moves the task on.
+3. Resend one `pytest` request with `logprobs` on. If the call is dropped again, check whether the
+   returned text identifies it. Build on `logprobs` only if it does and step 2 was not enough.
 
 ## Running fresh evaluations
 
