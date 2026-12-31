@@ -121,6 +121,79 @@ def test_inspection_only_invocations_do_not_count_as_verification(argv):
     assert verification_status([call]) == "not_run"
 
 
+PASSES_WITHOUT_CHECKING = [
+    "ruff check -e .",
+    "ruff check . -e",
+    "ruff check -qe .",
+    "ruff check --add-noqa .",
+    "ruff check --add-noqa=reason .",
+    "ruff check --fix-only .",
+    "ruff check --diff .",
+    "ruff check --stdin-filename app.py -",
+    "ruff check --stdin-filename=app.py -",
+    "ruff check -",
+    "pytest -VV",
+    "pytest -qVV",
+    "pytest -qh",
+    "pytest --cache-show",
+    "pytest --cache-show=*",
+    "python -m pytest --cache-show *",
+    "mypy -vV",
+    "mypy --vers",
+    "mypy --hel",
+    "mypy -c pass",
+    "mypy -cpass",
+    "mypy --command=pass",
+]
+
+
+@pytest.mark.parametrize("command", PASSES_WITHOUT_CHECKING)
+def test_options_that_pass_without_checking_do_not_count(command):
+    from pydantic import ValidationError
+
+    from harness.config import Settings
+
+    argv = command.split()
+    call = ToolCallRecord(
+        name="run_command", arguments={"argv": argv}, result={"exit_code": 0, "success": True}
+    )
+    assert verification_status([call]) == "not_run"
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, project_check_argv=argv)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ruff check --fix .",
+        "ruff check -nq --select E .",
+        "ruff check -ofile.txt .",
+        "ruff check --exit-non-zero-on-fix .",
+        "pytest -xvs tests/test_a.py",
+        "pytest -kVersion",
+        "pytest -k hex",
+        "pytest -qkhelp",
+        "pytest -rA --tb=short",
+        "pytest -pno:cacheprovider",
+        "pytest -Werror::DeprecationWarning:the",
+        "pytest -cother.ini",
+        "pytest --cache-clear --setup-show",
+        "python3 -m pytest -mhardware",
+        "mypy --strict -v .",
+        "mypy -pharness",
+        "mypy -mharness.config",
+        "mypy --verbose --config-file mypy.ini",
+    ],
+)
+def test_ordinary_check_options_still_count(command):
+    call = ToolCallRecord(
+        name="run_command",
+        arguments={"argv": command.split()},
+        result={"exit_code": 0, "success": True},
+    )
+    assert verification_status([call]) == "passed"
+
+
 def test_ruff_forced_success_cannot_certify_or_be_configured_as_verification():
     from pydantic import ValidationError
 
