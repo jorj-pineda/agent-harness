@@ -46,25 +46,36 @@ def _anthropic(**fields):
         ("openai", _openai({"content": ["private-marker"]})),
         ("openai", _openai({"tool_calls": [{"id": "a", "type": "function"}]})),
         ("anthropic", _anthropic()),
+        ("anthropic", _anthropic(content=[], model=["private-marker"])),
         ("anthropic", _anthropic(content=None)),
         ("anthropic", _anthropic(content=[], usage=None)),
     ],
 )
-async def test_unreadable_reply_is_a_provider_failure_without_its_text(name, body):
+async def test_unreadable_reply_is_a_provider_failure_without_its_text(name, body, recwarn):
     provider = _provider(name, httpx.MockTransport(lambda req: httpx.Response(200, json=body)))
     with pytest.raises(ProviderError, match="reply the harness could not read") as error:
         await provider.chat([ChatMessage(role="user", content="hi")])
     await provider.aclose()
     assert "private-marker" not in str(error.value)
+    assert "private-marker" not in "".join(str(warning.message) for warning in recwarn)
     assert error.value.__suppress_context__
     assert error.value.failure.call_observation.duration_ms >= 0
 
 
 @pytest.mark.parametrize("name", ["openai", "anthropic"])
-async def test_web_page_instead_of_an_api_reply_is_a_provider_failure(name):
-    page = httpx.Response(200, html="<html>private-marker</html>")
-    provider = _provider(name, httpx.MockTransport(lambda req: page))
+@pytest.mark.parametrize(
+    ("content_type", "content"),
+    [
+        ("text/html", b"<html>private-marker</html>"),
+        ("application/json", b'{"private-marker": '),
+        ("application/json", b'"private-marker \xff"'),
+    ],
+)
+async def test_body_that_is_not_an_api_reply_is_a_provider_failure(name, content_type, content):
+    reply = httpx.Response(200, headers={"content-type": content_type}, content=content)
+    provider = _provider(name, httpx.MockTransport(lambda req: reply))
     with pytest.raises(ProviderError, match="reply the harness could not read") as error:
         await provider.chat([ChatMessage(role="user", content="hi")])
     await provider.aclose()
     assert "private-marker" not in str(error.value)
+    assert error.value.failure.call_observation.duration_ms >= 0
