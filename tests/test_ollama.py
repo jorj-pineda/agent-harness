@@ -648,7 +648,20 @@ async def test_invalid_backend_usage_cannot_dispatch_a_file_edit(tmp_path, count
     assert trace[-1].exception_type == "ValidationError"
 
 
-async def test_length_terminated_tool_call_cannot_mutate_user_files(tmp_path):
+@pytest.mark.parametrize(
+    ("ending", "finish_reason", "reason"),
+    [
+        (
+            {"done_reason": "length", "prompt_eval_count": 10, "eval_count": 2},
+            "length",
+            "The model response was truncated.",
+        ),
+        ({"done": False}, "error", "The model server stopped before finishing the reply."),
+    ],
+)
+async def test_unfinished_tool_call_cannot_mutate_user_files(
+    tmp_path, ending, finish_reason, reason
+):
     from harness.loop import run_turn
     from harness.state import Session
     from harness.trace import ResponseTrace
@@ -659,9 +672,7 @@ async def test_length_terminated_tool_call_cannot_mutate_user_files(tmp_path):
     path = tmp_path / "user.txt"
     path.write_text("preserved")
     payload = {
-        "done_reason": "length",
-        "prompt_eval_count": 10,
-        "eval_count": 2,
+        **ending,
         "message": {
             "content": "partial",
             "tool_calls": [
@@ -697,12 +708,13 @@ async def test_length_terminated_tool_call_cannot_mutate_user_files(tmp_path):
         await provider.aclose()
     assert path.read_text() == "preserved"
     assert result.completion_status == "incomplete"
-    assert result.completion_reason == "The model response was truncated."
+    assert result.completion_reason == reason
+    assert result.answer == "partial"
     assert result.tool_calls == []
     observation = next(item for item in trace if isinstance(item, ResponseTrace))
-    assert observation.finish_reason == "length"
+    assert observation.finish_reason == finish_reason
     assert len(observation.tool_calls) == 1
-    assert observation.usage.completion_tokens == 2
+    assert observation.usage.completion_tokens == ending.get("eval_count")
 
 
 @pytest.mark.parametrize("body", [b"private-marker", b"[]", b"{}", b'{"message": "wrong"}'])
