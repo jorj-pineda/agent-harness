@@ -28,6 +28,7 @@ from .base import (
     ToolCall,
     ToolSpec,
     UsageFieldState,
+    reading_reply,
     reject_unsupported_continuation,
 )
 
@@ -109,7 +110,8 @@ class OllamaProvider:
                     call_observation=ProviderCallObservation(duration_ms=latency_ms)
                 ),
             )
-        return _response_from_ollama(payload, fallback_model=self._model, latency_ms=latency_ms)
+        with reading_reply("Ollama", latency_ms):
+            return _response_from_ollama(payload, fallback_model=self._model, latency_ms=latency_ms)
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         try:

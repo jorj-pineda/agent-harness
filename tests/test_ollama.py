@@ -589,8 +589,6 @@ async def test_live_ollama_embed() -> None:
 @pytest.mark.parametrize("count_field", ["prompt_eval_count", "eval_count"])
 @pytest.mark.parametrize("count", [-1, True, "2", 2.0])
 async def test_invalid_backend_usage_cannot_dispatch_a_file_edit(tmp_path, count_field, count):
-    from pydantic import ValidationError
-
     from harness.loop import run_turn
     from harness.state import Session
     from harness.trace import RequestFailureTrace
@@ -631,7 +629,7 @@ async def test_invalid_backend_usage_cannot_dispatch_a_file_edit(tmp_path, count
     session = Session()
     trace = []
     try:
-        with pytest.raises(ValidationError):
+        with pytest.raises(ProviderError):
             await run_turn(
                 session=session,
                 user_input="edit",
@@ -645,7 +643,7 @@ async def test_invalid_backend_usage_cannot_dispatch_a_file_edit(tmp_path, count
     assert path.read_text() == "preserved user work"
     assert session.turns[0].tool_calls == []
     assert isinstance(trace[-1], RequestFailureTrace)
-    assert trace[-1].exception_type == "ValidationError"
+    assert trace[-1].exception_type == "ProviderError"
 
 
 @pytest.mark.parametrize(

@@ -8,6 +8,8 @@ are normalized here at the boundary.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, Literal, Protocol, Self, runtime_checkable
 
 from pydantic import (
@@ -240,6 +242,24 @@ class ProviderError(Exception):
     def __init__(self, message: str = "", *, failure: ProviderFailure | None = None) -> None:
         super().__init__(message)
         self.failure = failure if failure is not None else ProviderFailure()
+
+
+@contextmanager
+def reading_reply(provider: str, latency_ms: float) -> Iterator[None]:
+    """Turn a reply of the wrong shape into a provider failure.
+
+    Servers can answer 200 with anything, and the SDKs do not validate it. Validation errors
+    quote the reply, so only the error type is kept.
+    """
+    try:
+        yield
+    except (AttributeError, LookupError, TypeError, ValueError) as exc:
+        raise ProviderError(
+            f"{provider} sent a reply the harness could not read ({type(exc).__name__})",
+            failure=ProviderFailure(
+                call_observation=ProviderCallObservation(duration_ms=latency_ms)
+            ),
+        ) from None
 
 
 def reject_unsupported_continuation(messages: list[ChatMessage]) -> None:

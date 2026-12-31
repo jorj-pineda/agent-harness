@@ -31,6 +31,7 @@ from .base import (
     TokenUsage,
     ToolCall,
     ToolSpec,
+    reading_reply,
     reject_unsupported_continuation,
 )
 
@@ -133,12 +134,13 @@ class OpenAIProvider:
         except APIError as exc:
             raise ProviderError(f"OpenAI chat request failed: {exc}") from exc
         latency_ms = (time.perf_counter() - start) * 1000
-        return _response_from_openai(
-            completion,
-            fallback_model=self._model,
-            latency_ms=latency_ms,
-            replay_reasoning_content=self._replay_reasoning_content,
-        )
+        with reading_reply("OpenAI", latency_ms):
+            return _response_from_openai(
+                completion,
+                fallback_model=self._model,
+                latency_ms=latency_ms,
+                replay_reasoning_content=self._replay_reasoning_content,
+            )
 
 
 class _ConversationView:
