@@ -1027,7 +1027,7 @@ async def test_blocked_python_command_names_a_pytest_command_that_runs(
     with pytest.raises(ToolError, match=f"{argv[0]} is only allowed as") as error:
         await reg.invoke("run_command", {"argv": argv})
     message = str(error.value)
-    assert "No command ran" in message
+    assert "No command ran. To run the tests, call run_command" in message
     assert not marker.exists()
     command = json.loads(message[message.index("{") :])
     assert command == {"argv": suggested}
