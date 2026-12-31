@@ -27,9 +27,62 @@ used the whole allowance. No new model runs were made.
 - The other two were visible loops: one reasoned in circles in its answer, and one repeated the
   same comment line inside a file write.
 
-A larger limit might rescue a few long replies, but these runs cannot show that. The scripts
-that launched all 242 runs left `OLLAMA_THINK` unset, so thinking was presumably on. Their before
-and after groups are comparable with each other, but not with runs that set `OLLAMA_THINK=false`.
+A larger limit might rescue a few long replies, but these runs cannot show that. All 242 runs
+recorded `ollama_think` as unset, so Ollama's default applied and thinking was on. Their before and
+after groups are comparable with each other, but not with runs that set `OLLAMA_THINK=false`.
+
+## Empty replies that were not cut off
+
+The same 242 runs hold 52 empty replies that did not hit the output limit, one each in 52 runs. They
+have two separate causes. We checked the runs, Ollama's log and its v0.33.2 source on 2026-12-31,
+and made no new model runs.
+
+**46 were tool calls Ollama could not read.** Ollama logs a warning, drops the call and returns an
+ordinary finished reply. Nothing else in the reply marks the loss. The log lines were matched to
+replies by time.
+
+| Dropped call | Count | What was garbled |
+|---|---|---|
+| `run_command` with `python3 -c` | 29 | A doubled quote marker before the code, or a missing closing bracket |
+| `run_command` with `pytest` | 10 | Mixed quote styles in the argument list |
+| `emit_plan` | 7 | The list of steps was never closed |
+
+- The harness blocks `python3 -c`, so those 29 calls would have been refused with a useful error.
+  In 19 of those runs the model was told "Your final reply was empty" instead. The other 10 had no
+  steps left.
+- All 10 `pytest` calls came from the scripted runs with the old blocked-command error. None came
+  from the matching runs with the new error, which names the exact command.
+- In total, 36 of the 46 runs carried on after the existing retry. The other 10 had no steps left.
+- 44 of the 46 runs passed their task tests, but only 16 ended as completed. Of the 181 runs with no
+  empty reply of any kind, 105 ended as completed. The tasks differ, so this does not prove that
+  dropped calls stop runs from completing.
+
+**6 were replies Ollama left unfinished.** All six came from `retry_after_seconds`, and all six runs
+failed. The replies had no finish reason and no token counts. In Ollama's source, that happens when
+it receives more than 30 matching chunks of text in a row, or when its model process ends the stream
+early. Either way it returns HTTP 200 with `done: false`. The saved runs cannot show which happened.
+The harness already marked these runs incomplete, but blamed missing token counts. It now reports
+that the model server stopped before finishing, and never runs tool calls from such a reply.
+
+### What could recover a dropped call
+
+An empty reply is a strong hint of a dropped call, but not proof. The token count cannot separate a
+lost call from hidden thinking. Two changes are worth testing, and neither has been tried on a live
+model:
+
+- **A clearer retry message.** It would say that the reply had no text or readable tool call, and
+  that no tool ran. This needs nothing new from Ollama.
+- **Naming the lost call.** By Ollama's source, a request with `logprobs: true` should also return
+  the text chunks behind a dropped call, so the harness could say which call was unreadable.
+
+The smallest test takes about an hour of local model time and no full runs. Every request can be
+rebuilt from the saved runs and matches its recorded hash.
+
+1. For the 36 runs that carried on, send the retry request twice: once with today's message and once
+   with the clearer one. Change only the message. The 36 saved replies took 29 minutes in total.
+2. Adopt the clearer message if more replies make a readable call that moves the task on.
+3. Resend one `pytest` request with `logprobs` on. If the call is dropped again, check whether the
+   returned text identifies it. Build on `logprobs` only if it does and step 2 was not enough.
 
 ## Running fresh evaluations
 

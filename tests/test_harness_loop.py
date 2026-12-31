@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable
-from typing import cast
+from typing import Literal, cast
 
 import pytest
 from pydantic import BaseModel
@@ -385,6 +385,39 @@ async def test_truncated_reply_says_when_it_held_only_hidden_thinking(
     reason = response.completion_reason or ""
     assert reason.startswith("The model response was truncated")
     assert ("hidden thinking" in reason) is names_thinking
+
+
+@pytest.mark.parametrize(
+    ("terminal_reason", "reason"),
+    [
+        ("absent", "The model server stopped before finishing the reply."),
+        ("other", "The provider reported an error finish reason."),
+    ],
+)
+async def test_unfinished_reply_says_the_server_stopped_and_runs_no_tools(
+    terminal_reason: Literal["absent", "other"], reason: str
+) -> None:
+    edit = ToolCall(id="edit", name="write_file", arguments={"path": "a.py"})
+    reply = _response(content="partial", tool_calls=[edit], finish_reason="error").model_copy(
+        update={
+            "call_observation": ProviderCallObservation(
+                duration_ms=1.0, terminal_reason=terminal_reason
+            )
+        }
+    )
+    provider = FakeProvider([reply])
+    response = await run_turn(
+        session=Session(),
+        user_input="work",
+        provider=provider,
+        registry=_registry(),
+        max_completion_retries=1,
+    )
+    assert len(provider.calls) == 1
+    assert response.completion_status == "incomplete"
+    assert response.completion_reason == reason
+    assert response.answer == "partial"
+    assert response.tool_calls == []
 
 
 async def test_truncated_response_is_incomplete_and_does_not_execute_tools() -> None:
