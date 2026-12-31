@@ -10,6 +10,8 @@ import ast
 import asyncio
 import difflib
 import hashlib
+import io
+import itertools
 import logging
 import os
 import re
@@ -17,6 +19,7 @@ import shutil
 import stat
 import tempfile
 import threading
+import tokenize
 from collections.abc import Iterator, Mapping
 from fnmatch import fnmatch
 from io import BytesIO, StringIO
@@ -501,8 +504,8 @@ def build_code_tools(
             raise ToolError("Replacement would not change the file.")
         if target.suffix in PYTHON_SUFFIXES and "\\n" in args.new_text:
             start = before.index(args.old_text)
-            if _has_stray_literal_newline(after, start, start + len(args.new_text)):
-                raise ToolError(_literal_newline_error(before, args.old_text, args.new_text))
+            if _adds_literal_newline(before, args.old_text, args.new_text, start):
+                raise ToolError(_literal_newline_error(before, args.old_text, args.new_text, start))
 
         diff_lines = difflib.unified_diff(
             list(StringIO(before, newline="\n")),
@@ -787,43 +790,71 @@ def _python_syntax_error(source: str) -> SyntaxError | None:
     return None
 
 
-def _has_stray_literal_newline(source: str, start: int, end: int) -> bool:
-    """Tell whether source[start:end] has a backslash-n outside any string or comment.
+def _stray_backslash_span(source: str) -> tuple[int, int] | None:
+    """Locate the line where Python reports a backslash outside a string or comment."""
+    error = _python_syntax_error(source)
+    if error is None or error.lineno is None or "after line continuation" not in error.msg:
+        return None
+    # Use the line only: the reported column is wrong after a multi-line string.
+    lines = _python_lines(source)
+    start = sum(map(len, lines[: error.lineno - 1]))
+    return start, start + len(lines[error.lineno - 1])
+
+
+def _python_lines(source: str) -> list[str]:
+    # splitlines() would also split on form feeds, which Python does not count.
+    return re.split(r"(?<=\n)|(?<=\r)(?!\n)", source)
+
+
+def _adds_literal_newline(before: str, old_text: str, new_text: str, start: int) -> bool:
+    """Tell whether the edit puts a backslash-n outside any string or comment.
 
     Python's own parser decides, because a backslash-n inside a string is valid code.
     """
-    error = _python_syntax_error(source)
-    if error is None or error.lineno is None or "after line continuation" not in error.msg:
+    end = start + len(new_text)
+    after = before[:start] + new_text + before[start + len(old_text) :]
+    stray = _stray_backslash_span(after)
+    if stray is None or "\\n" not in after[max(start, stray[0]) : min(end, stray[1])]:
         return False
-    # Use the line only: the reported column is wrong after a multi-line string.
-    # Match Python's line endings; splitlines() would also split on form feeds.
-    lines = re.split(r"(?<=\n)|(?<=\r)(?!\n)", source)
-    line_start = sum(map(len, lines[: error.lineno - 1]))
-    line_end = line_start + len(lines[error.lineno - 1])
-    if "\\n" not in source[max(start, line_start) : min(end, line_end)]:
-        return False
-    # If the error survives without this span's backslash-n, the file already had it.
-    masked = source[:start] + source[start:end].replace("\\n", "  ") + source[end:]
-    remaining = _python_syntax_error(masked)
-    return remaining is None or (remaining.msg, remaining.lineno) != (error.msg, error.lineno)
+    existing = _stray_backslash_span(before)
+    if existing is None or existing[1] <= start or existing[0] >= start + len(old_text):
+        return True
+    # The edited line was already broken. Blame the edit only if its backslash-n matters.
+    masked = after[:start] + new_text.replace("\\n", "  ") + after[end:]
+    return _stray_backslash_span(masked) is None
 
 
-def _literal_newline_error(before: str, old_text: str, new_text: str) -> str:
+def _literal_newline_error(before: str, old_text: str, new_text: str, start: int) -> str:
     message = (
         "No edit was applied. new_text contains the two characters backslash and n outside a "
         "string, where Python needs a real line break. Resend the same call with real line "
         "breaks in new_text."
     )
     suggestion = new_text.replace("\\n", "\n")
-    # Suggest only if no backslash-n can belong to a string or comment.
-    outside_plain_strings = re.sub(r"""'[^'"\\#]*'|"[^'"\\#]*\"""", "", new_text)
-    if (
-        re.search(r"""['"#]""", outside_plain_strings)
-        or len(suggestion) > MAX_MISMATCH_EXCERPT_CHARS
-        or _python_syntax_error(before.replace(old_text, suggestion, 1)) is not None
-    ):
+    corrected = before[:start] + suggestion + before[start + len(old_text) :]
+    converted = {
+        start + match.start() - index for index, match in enumerate(re.finditer(r"\\n", new_text))
+    }
+    if len(suggestion) > MAX_MISMATCH_EXCERPT_CHARS or not converted <= _code_line_ends(corrected):
         return message
     return f"{message} new_text with real line breaks is:\n{suggestion}"
+
+
+def _code_line_ends(source: str) -> set[int]:
+    """Return the line breaks that end code, not ones inside a string or after a comment."""
+    if _python_syntax_error(source) is not None:
+        return set()
+    line_starts = [0, *itertools.accumulate(map(len, _python_lines(source)))]
+    ends: set[int] = set()
+    previous = tokenize.ENCODING
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(source, newline="").readline):
+            if token.type in (tokenize.NEWLINE, tokenize.NL) and previous != tokenize.COMMENT:
+                ends.add(line_starts[token.start[0] - 1] + token.start[1])
+            previous = token.type
+    except (tokenize.TokenError, SyntaxError):
+        return set()
+    return ends
 
 
 def _match_lines(text: str, old_text: str) -> list[int]:
