@@ -993,7 +993,7 @@ async def _grep_ripgrep(
     # workspace components. Workspace ignores are literal names, not rg patterns.
     for name in workspace.ignore_globs:
         escaped = re.sub(r"([\\*?\[\]{}!])", r"\\\1", name)
-        cmd.append(f"--glob=!{escaped}")
+        cmd.append(f"--iglob=!{escaped}")
     cmd.extend(["--", pattern, str(target)])
 
     try:
