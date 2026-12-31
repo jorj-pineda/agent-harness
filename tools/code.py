@@ -933,13 +933,15 @@ def _blocked_python_error(
     root = argv[0]
     # Only the configured check counts as verification, so never suggest another command.
     suggested = project_check_argv
+    purpose = "run the project check"
     if suggested is None:
+        purpose = "run the tests"
         tests = [] if "-c" in argv else _existing_test_files(argv[1:], workspace)
         suggested = [root, "-m", "pytest", *tests]
     command = json.dumps({"argv": suggested})
     return (
         f"{root} is only allowed as: {root} -m pytest. Scripts and inline code (-c) are "
-        f"blocked. No command ran. To run the tests, call run_command with exactly: {command}"
+        f"blocked. No command ran. To {purpose}, call run_command with exactly: {command}"
     )
 
 
