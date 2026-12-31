@@ -544,6 +544,8 @@ async def run_turn(
                     stop_reason = f"Repeated unchanged call to {tc.name!r}."
                     stop_status = "blocked"
                     raise ToolError(f"Tool not executed: {stop_reason}")
+                if tc.arguments_error is not None:
+                    raise ToolError(tc.arguments_error)
                 precondition_error = edit_precondition_error(
                     tc.name,
                     tc.arguments,

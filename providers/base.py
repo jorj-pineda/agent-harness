@@ -7,6 +7,7 @@ are normalized here at the boundary.
 
 from __future__ import annotations
 
+import json
 from typing import Any, Literal, Protocol, Self, runtime_checkable
 
 from pydantic import (
@@ -23,16 +24,47 @@ Role = Literal["system", "user", "assistant", "tool"]
 FinishReason = Literal["stop", "tool_use", "length", "content_filter", "error"]
 
 
+INVALID_TOOL_ARGUMENTS = (
+    "Tool not executed: its arguments were not one valid JSON object. "
+    "Resend the call with every argument inside a single JSON object."
+)
+
+
 class ToolCall(BaseModel):
     """A tool invocation requested by the model.
 
     `arguments` is the raw model-emitted object; JSON-schema validation
     against the tool spec happens in the tool registry, not here.
+    `arguments_error` marks arguments that were not a usable object: the harness
+    reports it to the model instead of running the tool, so one bad call cannot end
+    a turn. The text the model sent is kept under `_raw`.
     """
 
     id: str
     name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
+    arguments_error: str | None = Field(default=None, exclude=True)
+
+    @classmethod
+    def from_model(cls, *, id: str, name: str, arguments: object) -> ToolCall:
+        """Accept an object or its JSON text; missing arguments mean an empty object."""
+        if arguments is None or arguments == "":
+            return cls(id=id, name=name)
+        try:
+            parsed = json.loads(arguments) if isinstance(arguments, str) else arguments
+            # The call is sent back as history, so it must survive strict JSON and UTF-8.
+            json.dumps(parsed, allow_nan=False, ensure_ascii=False).encode()
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            return cls(id=id, name=name, arguments=parsed)
+        raw = arguments if isinstance(arguments, str) else json.dumps(arguments)
+        return cls(
+            id=id,
+            name=name,
+            arguments={"_raw": raw.encode(errors="backslashreplace").decode()},
+            arguments_error=INVALID_TOOL_ARGUMENTS,
+        )
 
 
 class ContinuationState(BaseModel):
