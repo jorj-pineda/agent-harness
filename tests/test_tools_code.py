@@ -221,6 +221,81 @@ async def test_replace_text_mismatch_errors_say_how_to_fix_the_call(tmp_path: Pa
     assert target.read_text(encoding="utf-8") == source
 
 
+async def _replace_in_new_file(target: Path, source: str, old_text: str, new_text: str) -> None:
+    target.write_bytes(source.encode())
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=target.parent))
+    sha = (await reg.invoke("read_file", {"path": target.name}))["sha256"]
+    await reg.invoke(
+        "replace_text",
+        {
+            "path": target.name,
+            "old_text": old_text,
+            "new_text": new_text,
+            "expected_sha256": sha,
+        },
+    )
+
+
+async def test_replace_text_shows_the_file_text_when_old_text_has_literal_newlines(
+    tmp_path: Path,
+) -> None:
+    source = "def dedupe(items):\n    return list(set(items))\n"
+    with pytest.raises(ToolError, match="backslash and n where the file has line breaks") as error:
+        await _replace_in_new_file(
+            tmp_path / "dedupe.py", source, source.rstrip().replace("\n", "\\n"), "x"
+        )
+    assert str(error.value).endswith(f"The exact file text is:\n{source.rstrip()}")
+
+
+@pytest.mark.parametrize("line_break", ["\n", "\r\n"])
+async def test_replace_text_rejects_literal_newlines_in_python_code(
+    tmp_path: Path, line_break: str
+) -> None:
+    target = tmp_path / "dedupe.py"
+    source = f'"""é"""{line_break}def dedupe(items):{line_break}    return list(set(items))'
+    intended = "    seen = dict.fromkeys(items)\n    return list(seen)"
+    with pytest.raises(ToolError, match="new_text contains the two characters backslash") as error:
+        await _replace_in_new_file(
+            target, source, "    return list(set(items))", intended.replace("\n", "\\n")
+        )
+    assert "No edit was applied" in str(error.value)
+    assert str(error.value).endswith(f"new_text with real line breaks is:\n{intended}")
+    assert target.read_bytes() == source.encode()
+
+    await _replace_in_new_file(target, source, "    return list(set(items))", intended)
+    assert target.read_bytes().decode().endswith(intended)
+
+
+async def test_replace_text_does_not_suggest_text_that_would_break_a_string(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ToolError, match="new_text contains the two characters") as error:
+        await _replace_in_new_file(tmp_path / "a.py", "x = 1\n", "x = 1", 'x = "a\\n"\\ny = 2')
+    assert "new_text with real line breaks is" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("name", "source", "old_text", "new_text"),
+    [
+        ("a.py", "x = 1\n", "x = 1", 'x = "a\\nb"'),
+        ("a.py", "x = 1\n", "x = 1", "x = r'\\n'  # split on \\n"),
+        ("a.py", '"""Split\nlines."""\n', "lines.", "on \\n only."),
+        ("a.py", "x = 1\n", "x = 1", 'x = f"{1}\\n"\nprint(x)'),
+        ("a.py", "def broken(:\nx = 1\n", "x = 1", 'x = "\\n"'),
+        ("a.py", "y = 1\\nz = 2\nx = 1\n", "x = 1", 'x = "\\n"'),
+        ("a.js", "const x = 1;\n", "1", "/\\n/"),
+        ("a.md", "Text\n", "Text", "Use \\n here"),
+    ],
+)
+async def test_replace_text_keeps_legitimate_literal_newlines(
+    tmp_path: Path, name: str, source: str, old_text: str, new_text: str
+) -> None:
+    target = tmp_path / name
+    await _replace_in_new_file(target, source, old_text, new_text)
+    assert target.read_text(encoding="utf-8") == source.replace(old_text, new_text)
+
+
 async def test_replace_schema_examples_survive_wire_json_and_execute_exactly(
     tmp_path: Path,
 ) -> None:
