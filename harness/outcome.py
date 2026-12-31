@@ -18,12 +18,10 @@ EDIT_TOOL_NAMES = frozenset({WRITE_FILE_TOOL_NAME, REPLACE_TEXT_TOOL_NAME})
 RUN_COMMAND_TOOL_NAME = "run_command"
 PROJECT_CHECK_TOOL_NAME = "run_project_check"
 
-VERIFICATION_ROOT_COMMANDS = frozenset({"pytest", "ruff", "mypy"})
-
 
 def is_verification_command(argv: list[str]) -> bool:
     """True when argv is an allowlisted verification invocation."""
-    if not argv:
+    if not argv or any("\r" in token for token in argv):
         return False
     if any(
         arg in {"--version", "-V", "--help", "-h", "--collect-only", "--co"} for arg in argv[1:]
@@ -33,10 +31,27 @@ def is_verification_command(argv: list[str]) -> bool:
     if root == "npm":
         return npm_test_prefix(argv) is not None
     if root == "ruff":
-        return len(argv) >= 2 and argv[1] == "check" and "--exit-zero" not in argv[2:]
-    if root in VERIFICATION_ROOT_COMMANDS:
+        return argv[1:2] == ["check"] and not {
+            "--exit-zero",
+            "--show-files",
+            "--show-settings",
+        }.intersection(argv[2:])
+    if root == "mypy":
         return True
-    return root in {"python", "python3"} and len(argv) >= 3 and argv[1:3] == ["-m", "pytest"]
+    if root == "pytest":
+        args = argv[1:]
+    elif root in {"python", "python3"} and argv[1:3] == ["-m", "pytest"]:
+        args = argv[3:]
+    else:
+        return False
+    return not {
+        "--fixtures",
+        "--funcargs",
+        "--fixtures-per-test",
+        "--markers",
+        "--setup-only",
+        "--setup-plan",
+    }.intersection(args)
 
 
 def harvest_files_touched(tool_calls: list[ToolCallRecord]) -> list[str]:
@@ -72,7 +87,7 @@ def harvest_patch_summary(tool_calls: list[ToolCallRecord]) -> list[str]:
             continue
         if call.name == REPLACE_TEXT_TOOL_NAME:
             summaries.append(f"{path} (replaced 1 text span)")
-        elif isinstance(bytes_written, int):
+        elif type(bytes_written) is int and bytes_written >= 0:
             summaries.append(f"{path} ({bytes_written} bytes written)")
         else:
             summaries.append(path)

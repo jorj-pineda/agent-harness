@@ -26,8 +26,8 @@ class ModelProfile(BaseModel):
 
     provider: ProfileProvider
     model: ModelName
-    max_context_tokens: int = Field(ge=256, le=1_048_576)
-    max_request_output_tokens: int = Field(ge=1, le=1_000_000)
+    max_context_tokens: int = Field(ge=256, le=1_048_576, strict=True)
+    max_request_output_tokens: int = Field(ge=1, le=1_000_000, strict=True)
     prompt_estimate_bytes_per_token: float | None = Field(
         default=None, ge=1, le=8, allow_inf_nan=False
     )

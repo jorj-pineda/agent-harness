@@ -138,7 +138,7 @@ def cancel(
     except Exception as exc:
         typer.echo(_cancellation_failure(exc), err=True)
         raise typer.Exit(code=1) from exc
-    typer.echo(detail)
+    typer.echo(_terminal_record(detail))
 
 
 @app.command()
@@ -181,10 +181,10 @@ def chat(
             options["inspection_only"] = True
         session_id = client.create_session(user_id, _resolve_workspace_arg(workspace), **options)
     except Exception as exc:
-        typer.echo(f"Error: could not create session — {exc}", err=True)
+        typer.echo(f"Error: could not create session — {_terminal_record(str(exc))}", err=True)
         raise typer.Exit(code=1) from exc
 
-    typer.echo(f"Connected  session={session_id}")
+    typer.echo(f"Connected  session={_terminal_record(session_id)}")
     if inspection_only:
         typer.echo(
             "Tool policy: inspection only (server acknowledged). No model commands, file edits "
@@ -225,8 +225,22 @@ def chat(
                 if not records:
                     typer.echo("No saved run found. /retry uses the same submission key.")
                     continue
-                show_run(records[0])
-                if records[0]["status"] != "running":
+                record = records[0]
+                request = record["request"]
+                if (
+                    len(records) != 1
+                    or request["user_id"] != user_id
+                    or request["session_id"] != session_id
+                    or request["request_id"] != pending[0]
+                    or request.get("message") != pending[1]
+                    or request.get("provider") != provider
+                    or request.get("continuation_source") is not None
+                    or request.get("recovery_source") is not None
+                ):
+                    typer.echo("Saved run does not match the uncertain submission.", err=True)
+                    continue
+                show_run(record)
+                if record["status"] != "running":
                     typer.echo("Review only. Start a new session after inspecting the workspace.")
                     break
             except Exception as exc:
@@ -250,13 +264,13 @@ def chat(
             result = client.chat(user_id, session_id, message, provider, request_id=request_id)
         except KeyboardInterrupt:
             try:
-                typer.echo(client.cancel(user_id, session_id))
+                typer.echo(_terminal_record(client.cancel(user_id, session_id)))
             except Exception as exc:
                 typer.echo(_cancellation_failure(exc), err=True)
             typer.echo("Inspect saved session review after cleanup. Bye.")
             break
         except Exception as exc:
-            typer.echo(f"  error: {exc}", err=True)
+            typer.echo(f"  error: {_terminal_record(str(exc))}", err=True)
             typer.echo(
                 "Outcome unknown. /check reads saved state; "
                 "/retry repeats only this keyed submission."
@@ -292,14 +306,17 @@ def show_ignored_entries(data: dict[str, Any] | None) -> None:
 
 def show_turn(result: TurnSummary) -> None:
     if result.run_id:
-        typer.echo(f"  run_id={result.run_id}")
-    typer.echo(f"\n{result.answer}\n")
-    typer.echo(f"  status={result.completion_status} checks={result.verification_status}")
+        typer.echo(f"  run_id={_terminal_record(result.run_id)}")
+    typer.echo(f"\n{_terminal_record(result.answer)}\n")
+    typer.echo(
+        f"  status={_terminal_record(result.completion_status)}"
+        f" checks={_terminal_record(result.verification_status)}"
+    )
     if result.completion_reason:
-        typer.echo(f"  reason={result.completion_reason}")
+        typer.echo(f"  reason={_terminal_record(result.completion_reason)}")
     typer.echo(
         f"  escalated={result.escalated}"
-        f"  provider={result.provider}"
+        f"  provider={_terminal_record(result.provider)}"
         f"  latency={result.latency_ms:.0f}ms"
     )
     typer.echo(
@@ -310,7 +327,7 @@ def show_turn(result: TurnSummary) -> None:
     typer.echo("  Completion records how the run ended; passed checks cover only the checks run.")
     if result.files_touched:
         typer.echo(f"  files_touched={result.files_touched}")
-    changes = result.workspace_changes
+    changes = _terminal_record(result.workspace_changes)
     if changes.get("status") == "tracked":
         for kind in ("added", "modified", "deleted"):
             if changes.get(kind):
@@ -327,7 +344,7 @@ def show_turn(result: TurnSummary) -> None:
             typer.echo(entry.get("diff", ""), nl=False)
     if result.token_usage:
         typer.echo(f"  token_usage={result.token_usage}")
-    for check in result.check_attempts:
+    for check in _terminal_record(result.check_attempts):
         typer.echo(
             f"  check={check.get('argv')} status={check.get('status')} "
             f"exit={check.get('exit_code')} relevant={check.get('relevant')} "
@@ -336,7 +353,7 @@ def show_turn(result: TurnSummary) -> None:
         if check.get("error"):
             typer.echo(f"  check_error={check['error']}")
     for error in result.tool_errors:
-        typer.echo(f"  tool_error={error}")
+        typer.echo(f"  tool_error={_terminal_record(error)}")
     score = "n/a" if result.confidence is None else f"{result.confidence:.2f}"
     typer.echo(f"  legacy_evidence_score={score} (tool heuristic; not patch correctness)")
     typer.echo()
@@ -755,7 +772,7 @@ def memory(
             f"Next page: --before-id {page['next_before_id']} "
             "(keep the same namespace/root filters)"
         )
-    typer.echo(page["scope_note"])
+    typer.echo(_terminal_record(page["scope_note"]))
 
 
 @app.command()
@@ -789,7 +806,7 @@ def memory_scope(
         raise typer.Exit(code=1) from exc
     typer.echo(
         f"Memory note {fact_id} scope={json.dumps(record['note']['workspace_root'])}. "
-        f"{record['scope_note']}"
+        f"{_terminal_record(record['scope_note'])}"
     )
 
 
@@ -825,7 +842,7 @@ def memory_note(
         f"updated={json.dumps(note.get('updated_at'))} "
         f"source_turn={json.dumps(note.get('source_turn_id'))}"
     )
-    typer.echo(record["scope_note"])
+    typer.echo(_terminal_record(record["scope_note"]))
 
 
 @app.command()
@@ -847,7 +864,7 @@ def memory_delete(
             err=True,
         )
         raise typer.Exit(code=1) from exc
-    typer.echo(f"Deleted memory note {record['fact_id']}. {record['scope_note']}")
+    typer.echo(f"Deleted memory note {record['fact_id']}. {_terminal_record(record['scope_note'])}")
 
 
 @app.command()
@@ -890,7 +907,9 @@ def memory_correct(
             err=True,
         )
         raise typer.Exit(code=1) from exc
-    typer.echo(f"Corrected memory note {record['note']['id']}. {record['scope_note']}")
+    typer.echo(
+        f"Corrected memory note {record['note']['id']}. {_terminal_record(record['scope_note'])}"
+    )
 
 
 @app.command()
@@ -1014,7 +1033,12 @@ def _read_recovery_selection(selection_file: Path, *, max_bytes: int = 8192) -> 
             result[key] = value
         return result
 
-    selection = json.loads(content.decode("utf-8"), object_pairs_hook=unique_keys)
+    def invalid_constant(_value: str) -> None:
+        raise ValueError("Non-finite constants are not valid JSON")
+
+    selection = json.loads(
+        content.decode("utf-8"), object_pairs_hook=unique_keys, parse_constant=invalid_constant
+    )
     if not isinstance(selection, dict):
         raise ValueError("Selection must be a JSON object")
     return selection

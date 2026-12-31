@@ -121,7 +121,11 @@ def build_recovery_review(record: RunRecord) -> RecoveryReview:
         else None
     )
     checks = response.check_attempts if response else []
-    unresolved = [(i, c) for i, c in enumerate(checks) if c.status != "passed"]
+    unresolved = [
+        (i, check)
+        for i, check in enumerate(checks)
+        if check.status != "passed" or check.superseded_by_edit
+    ]
     selected_checks = [
         RecoveryCheck(
             index=i,

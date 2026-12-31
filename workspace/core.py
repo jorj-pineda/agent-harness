@@ -35,8 +35,13 @@ class Workspace:
 
     def resolve(self, path: str = ".", *, must_exist: bool = True) -> Path:
         """Resolve `path` under the workspace root; reject escapes and ignored dirs."""
+        if "\x00" in path:
+            raise WorkspaceError("Workspace paths cannot contain a null character")
         raw = Path(path)
-        candidate = raw.resolve() if raw.is_absolute() else (self.root / raw).resolve()
+        try:
+            candidate = raw.resolve() if raw.is_absolute() else (self.root / raw).resolve()
+        except (OSError, RuntimeError) as exc:
+            raise WorkspaceError("Workspace path could not be resolved") from exc
 
         try:
             relative = candidate.relative_to(self.root)

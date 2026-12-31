@@ -544,6 +544,12 @@ function dispatchRequest(request, reviewOnly = false) {
   }
 }
 
+function validTurnCompletion(data) {
+  return typeof data?.answer === "string" &&
+    ["completed", "incomplete", "blocked", "budget_exhausted", "cancelled"].includes(data.completion_status) &&
+    ["not_run", "passed", "failed", "unavailable", "stale"].includes(data.verification_status);
+}
+
 // Live path: open an EventSource and draw tool cards as events arrive.
 function streamTurn(request, reviewAfter) {
   const block = el("div", "turn-block");
@@ -593,7 +599,14 @@ function streamTurn(request, reviewAfter) {
 
   es.addEventListener("turn_done", (e) => {
     done = true;
-    const data = JSON.parse(e.data).response;
+    let data;
+    try { data = JSON.parse(e.data)?.response; } catch (_) { /* invalid final event */ }
+    if (!validTurnCompletion(data)) {
+      uncertain = true;
+      sessionUsable = false;
+      finishWith(el("div", "msg error", "Turn completion is unconfirmed. Check the retained submission before starting new work."));
+      return;
+    }
     sessionUsable = !reviewAfter && data.completion_status !== "cancelled";
     cancelRequested = false;
     uncertain = false;
@@ -648,6 +661,7 @@ async function postTurn(request, reviewAfter) {
       return;
     }
     const data = await resp.json();
+    if (!validTurnCompletion(data)) throw new Error("Turn completion is unconfirmed");
     sessionUsable = !reviewAfter && data.completion_status !== "cancelled";
     cancelRequested = false;
     uncertain = false;
@@ -665,6 +679,7 @@ async function postTurn(request, reviewAfter) {
 }
 
 async function cancelTurn() {
+  if (els.cancelTurn.disabled || cancelRequested) return;
   cancelRequested = true;
   setBusy(busy);
   try {
@@ -677,9 +692,10 @@ async function cancelTurn() {
       body: JSON.stringify({ user_id: userId }),
     });
     const data = await resp.json();
-    if (!resp.ok) {
+    if (resp.status !== 202 || data?.status !== "requested" ||
+        typeof data.detail !== "string" || !data.detail.trim()) {
       cancelRequested = false;
-      addErrorMessage(`Cancellation not confirmed: ${data.detail}`);
+      addErrorMessage("Cancellation not confirmed. Inspect saved run state before starting new work.");
     } else if (uncertain) {
       addErrorMessage("Cancellation requested. Inspect saved session review after owned work settles.");
     }
@@ -982,10 +998,15 @@ async function prepareContinuation() {
     const response = await fetch(`/sessions/${encodeURIComponent(target.sessionId)}?${query}`, { signal: controller.signal });
     if (!response.ok) throw new Error(`Saved history unavailable (HTTP ${response.status})`);
     const archive = await response.json();
-    if (archive.session?.session_id !== target.sessionId) throw new Error("Mismatched saved session");
+    if (archive?.session?.session_id !== target.sessionId || archive.session.user_id !== userId) {
+      throw new Error("Mismatched saved session");
+    }
     const turns = archive.session.turns;
     const last = Array.isArray(turns) ? turns[turns.length - 1] : null;
-    if (!last?.turn_id || !last.finished_at) throw new Error("No finalized saved turn to pin");
+    if (typeof last?.turn_id !== "string" || !last.turn_id.trim() ||
+        typeof last.finished_at !== "string" || !last.finished_at.trim()) {
+      throw new Error("No finalized saved turn to pin");
+    }
     if (reviewTarget === target) {
       continuationTurnId = last.turn_id;
       els.continuationTarget.textContent = `Source: ${target.sessionId}; pinned latest turn: ${last.turn_id}. Loading history grants no edit permission.`;
@@ -1200,7 +1221,8 @@ async function getRuns(params = {}) {
 function showRun(record) {
   // Viewing history never makes a saved session executable.
   selectReviewTarget(record);
-  if (pendingRequest?.request_id === record.request.request_id && pendingRequest.kind === "continuation") {
+  const matchesRetained = pendingRequest != null && matchesPendingRun(record, pendingRequest);
+  if (matchesRetained && pendingRequest.kind === "continuation") {
     pendingRequest.fork_session_id = record.request.session_id;
     try { localStorage.setItem(pendingStorageKey, JSON.stringify(pendingRequest)); }
     catch (_) { addErrorMessage("Could not retain fork identity. Inspect the request key in history after reload."); }
@@ -1227,7 +1249,7 @@ function showRun(record) {
     record.run_id, `lifecycle: ${record.status}`, `request: ${record.request.request_id}`,
     `model: ${record.configured_model || "unrecorded"}`,
   ]));
-  if (pendingRequest?.request_id === record.request.request_id && record.status !== "running") {
+  if (matchesRetained && record.status !== "running") {
     clearPending();
     uncertain = false;
     cancelRequested = false;
@@ -1264,6 +1286,13 @@ async function loadHistory() {
   setBusy(true);
   try {
     const records = await getRuns({ limit: 20, offset: historyOffset });
+    if (!Array.isArray(records) || records.length > 20 ||
+        records.some(record => typeof record?.run_id !== "string" || !record.run_id.trim() ||
+          record.request?.user_id !== userId || typeof record.request.message !== "string" ||
+          !["running", "finished", "cancelled", "failed", "interrupted"].includes(record.status)) ||
+        new Set(records.map(record => record.run_id)).size !== records.length) {
+      throw new Error("Saved run history page is inconsistent.");
+    }
     els.history.replaceChildren();
     for (const record of records) {
       const completion = record.response?.completion_status || "unknown";
@@ -1279,13 +1308,34 @@ async function loadHistory() {
   finally { setBusy(false); }
 }
 
+function matchesPendingRun(record, pending) {
+  if (!hasSavedRunIdentity(record)) return false;
+  const actual = record.request;
+  if (actual.user_id !== pending.user_id || actual.request_id !== pending.request_id ||
+      actual.message !== pending.message || (actual.provider ?? null) !== (pending.provider ?? null) ||
+      actual.recovery_source != null) return false;
+  if (pending.kind !== "continuation") {
+    return actual.session_id === pending.session_id && actual.continuation_source == null;
+  }
+  const source = actual.continuation_source;
+  return actual.session_id !== pending.session_id &&
+    (pending.fork_session_id == null || actual.session_id === pending.fork_session_id) &&
+    source?.session_id === pending.session_id && source.turn_id === pending.expected_turn_id &&
+    source.acknowledge_uncaptured_state === true;
+}
+
 async function checkPending() {
   if (busy || !pendingRequest) return;
   setBusy(true);
   try {
     const records = await getRuns({ request_id: pendingRequest.request_id });
-    if (records.length) showRun(records[0]);
-    else addErrorMessage("No saved run found. Explicit Retry submission will reuse the retained input and key.");
+    if (Array.isArray(records) && records.length === 0) {
+      addErrorMessage("No saved run found. Explicit Retry submission will reuse the retained input and key.");
+    } else if (Array.isArray(records) && records.length === 1 && matchesPendingRun(records[0], pendingRequest)) {
+      showRun(records[0]);
+    } else {
+      addErrorMessage("Saved run does not match the retained submission. The retained request is still available.");
+    }
   } catch (err) { addErrorMessage(String(err)); }
   finally { setBusy(false); }
 }

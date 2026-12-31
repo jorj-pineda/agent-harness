@@ -495,6 +495,24 @@ async def test_embed_returns_vectors() -> None:
     assert vectors == [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
 
 
+@pytest.mark.parametrize(
+    "rows", [[[1]], [[1], [2, 3]], [[], []], [[True], [False]], [["private-marker"], [1]]]
+)
+async def test_invalid_ollama_embedding_batches_raise_provider_error(rows):
+    provider = OllamaProvider(
+        host="http://fake",
+        model="fixture",
+        embed_model="fixture",
+        transport=_chat_response({"embeddings": rows}),
+    )
+    try:
+        with pytest.raises(ProviderError, match="invalid vectors") as error:
+            await provider.embed(["first", "second"])
+        assert "private-marker" not in str(error.value)
+    finally:
+        await provider.aclose()
+
+
 async def test_embed_http_error_wraps_in_provider_error() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, json={"error": "boom"}, request=request)
@@ -685,3 +703,18 @@ async def test_length_terminated_tool_call_cannot_mutate_user_files(tmp_path):
     assert observation.finish_reason == "length"
     assert len(observation.tool_calls) == 1
     assert observation.usage.completion_tokens == 2
+
+
+@pytest.mark.parametrize("body", [b"private-marker", b"[]", b"{}", b'{"message": "wrong"}'])
+async def test_invalid_ollama_chat_envelope_is_a_provider_failure(body):
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, content=body))
+    provider = OllamaProvider(
+        host="http://fake", model="fixture", embed_model="fixture", transport=transport
+    )
+    try:
+        with pytest.raises(ProviderError, match="invalid message envelope") as error:
+            await provider.chat([ChatMessage(role="user", content="hi")])
+        assert "private-marker" not in str(error.value)
+        assert error.value.failure.call_observation is not None
+    finally:
+        await provider.aclose()

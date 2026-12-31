@@ -28,13 +28,25 @@ def record():
 
 
 @pytest.mark.parametrize("command", ["checkpoint-create", "checkpoint", "checkpoints"])
-@pytest.mark.parametrize("fault", ["session", "identifier", "container"])
+@pytest.mark.parametrize(
+    "fault", ["session", "identifier", "container", "bytes", "files", "root", "time", "restore"]
+)
 def test_checkpoint_response_refused_before_display_without_retry(command, fault):
     data = record()
     if fault == "session":
         data["session_id"] = "other-session"
     elif fault == "identifier":
         data["checkpoint_id"] = None
+    elif fault == "bytes":
+        data["byte_count"] = -1
+    elif fault == "files":
+        data["file_count"] = True
+    elif fault == "root":
+        data.pop("root")
+    elif fault == "time":
+        data["captured_at"] = None
+    elif fault == "restore":
+        data["restore_supported"] = True
     else:
         data = ["private-marker"]
     body = [data] if command == "checkpoints" and fault != "container" else data
@@ -98,3 +110,16 @@ def test_valid_metadata_is_returned_unchanged_and_empty_page_stays_empty():
     with patch("httpx.get", return_value=response), patch("httpx.post") as post:
         assert AgentClient().checkpoints("dev", "s1") == []
     post.assert_not_called()
+
+
+@pytest.mark.parametrize("limit,second_id", [(1, "cp2"), (2, "cp1")])
+def test_checkpoint_list_rejects_overfull_and_duplicate_pages(limit, second_id):
+    body = [record(), record() | {"checkpoint_id": second_id}]
+    response = httpx.Response(
+        200, json=body, request=httpx.Request("GET", "http://fixture/checkpoints")
+    )
+    with patch("httpx.get", return_value=response) as get:
+        result = runner.invoke(app, ["checkpoints", "s1", "--limit", str(limit), "--json"])
+    assert result.exit_code == 1
+    assert '"checkpoint_id"' not in result.output
+    get.assert_called_once()

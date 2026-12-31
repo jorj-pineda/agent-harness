@@ -16,6 +16,7 @@ import stat
 import tempfile
 from collections.abc import Iterator, Mapping
 from fnmatch import fnmatch
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any, BinaryIO
 from uuid import uuid4
@@ -376,18 +377,20 @@ def build_code_tools(
             raise ToolError(f"Not a directory: {args.path}")
 
         entries: list[dict[str, str]] = []
-        for child in sorted(target.iterdir(), key=lambda p: p.name):
-            rel = workspace.relative_str(child)
-            if workspace.is_ignored(Path(rel)):
-                continue
-            kind = _entry_kind(child)
-            entries.append({"path": rel, "kind": kind})
-            if len(entries) > MAX_LIST_ENTRIES:
-                raise ToolError(
-                    f"list_dir exceeded {MAX_LIST_ENTRIES} entries; results are incomplete. "
-                    "Choose a narrower directory or use tree with a shallow depth."
-                )
-        return entries
+        with os.scandir(target) as children:
+            for entry in children:
+                child = target / entry.name
+                rel = workspace.relative_str(child)
+                if workspace.is_ignored(Path(rel)):
+                    continue
+                kind = _entry_kind(child)
+                entries.append({"path": rel, "kind": kind})
+                if len(entries) > MAX_LIST_ENTRIES:
+                    raise ToolError(
+                        f"list_dir exceeded {MAX_LIST_ENTRIES} entries; results are incomplete. "
+                        "Choose a narrower directory or use tree with a shallow depth."
+                    )
+        return sorted(entries, key=lambda entry: entry["path"])
 
     def tree(args: TreeInput) -> list[dict[str, str]]:
         log.info("code_tool=tree path=%s depth=%d", args.path, args.depth)
@@ -421,13 +424,16 @@ def build_code_tools(
             try:
                 resolved = workspace.resolve(args.path, must_exist=False)
                 cmd.append("--")
-                cmd.append(workspace.relative_str(resolved))
+                cmd.append(f":(literal){workspace.relative_str(resolved)}")
             except WorkspaceError as exc:
                 raise _workspace_error(exc) from exc
         return await _run_git(workspace, cmd, command_env, inherit_environment)
 
     def write_file(args: WriteFileInput) -> dict[str, Any]:
-        encoded = args.content.encode("utf-8")
+        try:
+            encoded = args.content.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ToolError("write_file requires valid UTF-8 text.") from exc
         log.info("code_tool=write_file path=%s bytes=%d", args.path, len(encoded))
         try:
             target = workspace.resolve(args.path, must_exist=False)
@@ -470,19 +476,24 @@ def build_code_tools(
         if count != 1:
             raise ToolError(_replace_mismatch_error(before, args.old_text, count))
         after = before.replace(args.old_text, args.new_text, 1)
-        encoded = after.encode("utf-8")
+        try:
+            encoded = after.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ToolError("replace_text requires valid UTF-8 replacement text.") from exc
         if len(encoded) > MAX_WRITE_BYTES:
             raise ToolError(f"Result exceeds {MAX_WRITE_BYTES} bytes.")
         if encoded == raw:
             raise ToolError("Replacement would not change the file.")
 
+        diff_lines = difflib.unified_diff(
+            list(StringIO(before, newline="\n")),
+            list(StringIO(after, newline="\n")),
+            fromfile=f"a/{workspace.relative_str(target)}",
+            tofile=f"b/{workspace.relative_str(target)}",
+        )
         diff = "".join(
-            difflib.unified_diff(
-                before.splitlines(keepends=True),
-                after.splitlines(keepends=True),
-                fromfile=f"a/{workspace.relative_str(target)}",
-                tofile=f"b/{workspace.relative_str(target)}",
-            )
+            line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+            for line in diff_lines
         )
         # Replace atomically so a failed write leaves the existing file intact.
         temporary_path: str | None = None
@@ -732,7 +743,7 @@ def _validate_command_argv(argv: list[str]) -> None:
     if not argv:
         raise ToolError("argv must not be empty")
     for token in argv:
-        if not token or "\n" in token or "\x00" in token:
+        if not token or "\n" in token or "\r" in token or "\x00" in token:
             raise ToolError("argv tokens must be non-empty single-line strings")
 
     root = argv[0]
@@ -809,8 +820,17 @@ async def _grep_ripgrep(
         raise ToolError(f"rg failed: {proc.stderr.strip() or proc.stdout.strip()}")
 
     hits: list[dict[str, Any]] = []
-    for line in proc.stdout.splitlines():
-        parsed = _parse_rg_line(workspace, line)
+    offset = 0
+    while offset < len(proc.stdout):
+        filename_end = proc.stdout.find("\x00", offset)
+        if filename_end < 0:
+            break
+        # The filename can contain LF, but the match text ends at the next LF.
+        line_end = proc.stdout.find("\n", filename_end + 1)
+        if line_end < 0:
+            line_end = len(proc.stdout)
+        parsed = _parse_rg_line(workspace, proc.stdout[offset:line_end].removesuffix("\r"))
+        offset = line_end + 1
         if parsed is not None:
             hits.append(parsed)
             if len(hits) > MAX_GREP_HITS:
@@ -860,8 +880,10 @@ def _grep_python(
                 "results are incomplete. Narrow the path or glob, or install ripgrep."
             )
         bytes_read += len(raw)
-        text = raw.decode("utf-8", errors="replace")
-        for line_no, line in enumerate(text.splitlines(), start=1):
+        for line_no, raw_line in enumerate(BytesIO(raw), start=1):
+            line = raw_line.decode("utf-8", errors="replace")
+            if line.endswith("\n"):
+                line = line[:-1].removesuffix("\r")
             if regex.search(line):
                 hits.append(
                     {
@@ -895,8 +917,11 @@ def _iter_files(workspace: Workspace, target: Path) -> Iterator[Path]:
             and not (current / name).is_symlink()
         )
         for name in sorted(files):
+            candidate = current / name
+            if candidate.is_symlink():
+                continue
             try:
-                path = workspace.resolve(str(current / name))
+                path = workspace.resolve(str(candidate))
             except WorkspaceError:
                 continue
             if path.is_file():

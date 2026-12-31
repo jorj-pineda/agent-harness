@@ -30,6 +30,17 @@ async def test_capture_is_bounded_and_drains_output(tmp_path: Path) -> None:
     assert result.stderr.startswith("e" * 100)
 
 
+async def test_clipped_output_does_not_invent_a_utf8_replacement_character(tmp_path):
+    result = await run_process(
+        [sys.executable, "-c", "import sys; sys.stdout.buffer.write('AéB'.encode())"],
+        cwd=tmp_path,
+        timeout_seconds=5,
+        output_limit=2,
+    )
+    assert result.stdout_truncated is True
+    assert result.stdout == "A\n...(truncated)"
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="process group termination is POSIX-only")
 @pytest.mark.parametrize("cancel", [False, True])
 async def test_timeout_or_cancellation_kills_child_processes(
@@ -71,6 +82,22 @@ async def test_timeout_or_cancellation_kills_child_processes(
             await task
     await asyncio.sleep(0.85)
     assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    "deadline_seconds,limit", [(0, 4), (float("nan"), 4), (True, 4), (1, -1), (1, True)]
+)
+async def test_invalid_execution_limits_refuse_before_spawn(
+    tmp_path, monkeypatch, deadline_seconds, limit
+):
+    async def unexpected(*args, **kwargs):
+        pytest.fail("invalid bounds reached subprocess creation")
+
+    monkeypatch.setattr("tools.process.asyncio.create_subprocess_exec", unexpected)
+    with pytest.raises(ValueError, match="Process"):
+        await run_process(
+            ["fixture"], cwd=tmp_path, timeout_seconds=deadline_seconds, output_limit=limit
+        )
 
 
 def test_command_environment_requires_explicit_extra_keys(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -144,3 +171,34 @@ async def test_repeated_cancellation_waits_for_owned_process_cleanup(tmp_path, m
                 await original(process)
     assert settled.is_set()
     assert all(process.returncode is not None for process in owned)
+
+
+async def test_reader_failure_settles_owned_process_before_return(tmp_path, monkeypatch):
+    import tools.process as processes
+
+    create = asyncio.create_subprocess_exec
+    started = []
+
+    async def capture(*args, **kwargs):
+        child = await create(*args, **kwargs)
+        started.append(child)
+        return child
+
+    async def failed_reader(*args):
+        raise OSError("fixture reader failed")
+
+    monkeypatch.setattr(processes.asyncio, "create_subprocess_exec", capture)
+    monkeypatch.setattr(processes, "_read_limited", failed_reader)
+    try:
+        with pytest.raises(OSError, match="fixture reader failed"):
+            await run_process(
+                [sys.executable, "-c", "import time; time.sleep(15)"],
+                cwd=tmp_path,
+                timeout_seconds=5,
+                output_limit=100,
+            )
+        assert started and started[0].returncode is not None
+    finally:
+        for child in started:
+            if child.returncode is None:
+                await processes._stop_tree(child)

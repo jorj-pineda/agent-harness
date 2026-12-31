@@ -95,6 +95,23 @@ def test_read_file_yields_file_line_citations_and_high_confidence() -> None:
     assert result.escalated is False
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"path": "empty.py", "start_line": 1, "end_line": 0},
+        {"path": "missing-range.py"},
+        {"path": "invalid.py", "start_line": True, "end_line": 2},
+        {"path": None, "start_line": 1, "end_line": 2},
+    ],
+)
+def test_file_read_without_valid_coordinates_cannot_produce_citations(data):
+    result = Grounder(escalation_threshold=0.5).ground(
+        answer="review", tool_calls=[_read_file_call(data)]
+    )
+    assert result.citations == []
+    assert result.confidence == 0.0
+
+
 def test_grep_repo_yields_single_line_citations() -> None:
     g = Grounder(escalation_threshold=0.5)
     hits = [
@@ -107,6 +124,20 @@ def test_grep_repo_yields_single_line_citations() -> None:
     assert result.citations == ["calc.py:4", "calc.py:8"]
     assert result.confidence == pytest.approx(GREP_HIT_EVIDENCE_SCORE)
     assert result.escalated is False
+
+
+def test_malformed_grep_coordinates_do_not_hide_valid_hits():
+    hits = [
+        {"path": "invalid.py", "line": None},
+        {"path": "wrong.py", "line": True},
+        {"path": "zero.py", "line": 0},
+        {"path": "valid.py", "line": 2},
+    ]
+    result = Grounder(escalation_threshold=0.5).ground(
+        answer="review", tool_calls=[_grep_call(hits)]
+    )
+    assert result.citations == ["valid.py:2"]
+    assert result.confidence == pytest.approx(GREP_HIT_EVIDENCE_SCORE)
 
 
 def test_empty_grep_with_no_rag_escalates() -> None:
@@ -257,6 +288,12 @@ def test_malformed_hits_are_skipped_without_crashing() -> None:
         "not-a-dict",
         {"score": 0.9},  # missing chunk_id
         {"chunk_id": "bare"},  # missing score
+        {"chunk_id": None, "score": 0.9},
+        {"chunk_id": "nan", "score": math.nan},
+        {"chunk_id": "inf", "score": math.inf},
+        {"chunk_id": "bool", "score": True},
+        {"chunk_id": "text", "score": "0.9"},
+        {"chunk_id": "beyond-float", "score": 10**400},
         _hit("ok", 0.8),
     ]
 

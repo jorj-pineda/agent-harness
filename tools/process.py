@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
+import math
 import os
 import signal
 from collections.abc import Mapping, Sequence
@@ -47,7 +49,8 @@ async def _read_limited(stream: asyncio.StreamReader, limit: int) -> tuple[str, 
         available = max(0, limit - len(captured))
         captured.extend(chunk[:available])
         truncated |= len(chunk) > available
-    text = captured.decode("utf-8", errors="replace")
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    text = decoder.decode(captured, final=not truncated)
     if truncated:
         text += "\n...(truncated)"
     return text, truncated
@@ -87,6 +90,14 @@ async def run_process(
     Executable paths and platform-required variables remain the caller's responsibility.
     This selects child environment only; it is not process isolation.
     """
+    if (
+        isinstance(timeout_seconds, bool)
+        or not math.isfinite(timeout_seconds)
+        or timeout_seconds <= 0
+    ):
+        raise ValueError("Process timeout must be finite and positive")
+    if type(output_limit) is not int or output_limit < 0:
+        raise ValueError("Process output limit must be a nonnegative integer")
     process = await asyncio.create_subprocess_exec(
         *argv,
         cwd=str(cwd),
@@ -98,12 +109,13 @@ async def run_process(
     assert process.stdout is not None and process.stderr is not None
     stdout_task = asyncio.create_task(_read_limited(process.stdout, output_limit))
     stderr_task = asyncio.create_task(_read_limited(process.stderr, output_limit))
+    deadline = asyncio.timeout(timeout_seconds)
     try:
-        async with asyncio.timeout(timeout_seconds):
+        async with deadline:
             exit_code, stdout_result, stderr_result = await asyncio.gather(
                 process.wait(), stdout_task, stderr_task
             )
-    except (TimeoutError, asyncio.CancelledError) as exc:
+    except (Exception, asyncio.CancelledError) as exc:
 
         async def cleanup() -> None:
             await _stop_tree(process)
@@ -118,7 +130,7 @@ async def run_process(
             except asyncio.CancelledError:
                 continue
         cleanup_task.result()
-        if isinstance(exc, TimeoutError):
+        if isinstance(exc, TimeoutError) and deadline.expired():
             raise ProcessTimeoutError(f"Command timed out after {timeout_seconds:g}s") from exc
         raise
     stdout, stdout_truncated = stdout_result

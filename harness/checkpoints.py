@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .workspace_review import REVIEW_IGNORE
 
@@ -57,6 +57,14 @@ class CheckpointRecord(CheckpointSummary):
     files: dict[str, CheckpointFile] = Field(
         default_factory=dict, max_length=MAX_CHECKPOINT_ENTRIES
     )
+
+    @model_validator(mode="after")
+    def consistent_manifest(self) -> CheckpointRecord:
+        if self.file_count != len(self.files) or self.byte_count != sum(
+            file.size for file in self.files.values()
+        ):
+            raise ValueError("Checkpoint counts do not match the file manifest")
+        return self
 
 
 @dataclass

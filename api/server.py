@@ -564,7 +564,7 @@ def _register_routes(app: FastAPI) -> None:
         request: Request,
         user_id: str = Query(min_length=1),
         limit: int = Query(default=20, ge=1, le=50),
-        before_id: int | None = Query(default=None, ge=1),
+        before_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
         namespace: Literal["all", "global", "workspace"] = Query(default="all"),
         workspace_root: str | None = Query(default=None),
     ) -> MemoryPage:
@@ -586,8 +586,10 @@ def _register_routes(app: FastAPI) -> None:
         fact_id: int, request: Request, user_id: str = Query(min_length=1)
     ) -> MemoryNoteDetail:
         """Read one complete owned note; oversized legacy notes retain previews only."""
-        if fact_id < 1:
-            raise HTTPException(status_code=422, detail="fact_id must be positive")
+        if not 1 <= fact_id <= 2**63 - 1:
+            raise HTTPException(
+                status_code=422, detail="fact_id must be a positive signed 64-bit integer."
+            )
         try:
             fact = request.app.state.components.fact_store.get_for_review(user_id, fact_id)
         except FactTooLargeError as exc:
@@ -607,8 +609,10 @@ def _register_routes(app: FastAPI) -> None:
         fact_id: int, req: DeleteMemoryRequest, request: Request
     ) -> DeleteMemoryResponse:
         """Delete this owner's note only if its content hash still matches the review."""
-        if fact_id < 1:
-            raise HTTPException(status_code=422, detail="fact_id must be positive.")
+        if not 1 <= fact_id <= 2**63 - 1:
+            raise HTTPException(
+                status_code=422, detail="fact_id must be a positive signed 64-bit integer."
+            )
         try:
             deleted = request.app.state.components.fact_store.delete(
                 req.user_id,
@@ -635,8 +639,10 @@ def _register_routes(app: FastAPI) -> None:
         fact_id: int, req: CorrectMemoryRequest, request: Request
     ) -> CorrectMemoryResponse:
         """Replace this owner's reviewed note; never modifies archived evidence."""
-        if fact_id < 1:
-            raise HTTPException(status_code=422, detail="fact_id must be positive.")
+        if not 1 <= fact_id <= 2**63 - 1:
+            raise HTTPException(
+                status_code=422, detail="fact_id must be a positive signed 64-bit integer."
+            )
         try:
             note = request.app.state.components.fact_store.correct(
                 req.user_id,
@@ -667,8 +673,10 @@ def _register_routes(app: FastAPI) -> None:
         fact_id: int, req: ReclassifyMemoryRequest, request: Request
     ) -> ReclassifyMemoryResponse:
         """Explicitly move one owned note using reviewed content and source scope."""
-        if fact_id < 1:
-            raise HTTPException(status_code=422, detail="fact_id must be positive")
+        if not 1 <= fact_id <= 2**63 - 1:
+            raise HTTPException(
+                status_code=422, detail="fact_id must be a positive signed 64-bit integer."
+            )
         try:
             note = request.app.state.components.fact_store.reclassify(
                 req.user_id,
@@ -723,7 +731,7 @@ def _register_routes(app: FastAPI) -> None:
         request: Request,
         user_id: str = Query(min_length=1),
         limit: int = Query(default=50, ge=1, le=100),
-        offset: int = Query(default=0, ge=0),
+        offset: int = Query(default=0, ge=0, le=2**63 - 1),
     ) -> list[SessionSummary]:
         """List committed review snapshots for this user (newest first)."""
         return _session_store(request.app.state.components).list(
@@ -804,7 +812,7 @@ def _register_routes(app: FastAPI) -> None:
         request: Request,
         user_id: str = Query(min_length=1),
         limit: int = Query(default=50, ge=1, le=100),
-        offset: int = Query(default=0, ge=0),
+        offset: int = Query(default=0, ge=0, le=2**63 - 1),
     ) -> list[CheckpointSummary]:
         components: Components = request.app.state.components
         _lookup_archive(components, session_id, user_id)
@@ -1005,7 +1013,7 @@ def _register_routes(app: FastAPI) -> None:
         session_id: str | None = Query(default=None, min_length=1),
         request_id: RequestId | None = None,
         limit: int = Query(default=50, ge=1, le=100),
-        offset: int = Query(default=0, ge=0),
+        offset: int = Query(default=0, ge=0, le=2**63 - 1),
     ) -> list[RunRecord]:
         return _session_store(request.app.state.components).list_runs(
             user_id,
@@ -1160,7 +1168,10 @@ def _register_routes(app: FastAPI) -> None:
         """Read committed tool metadata only; never replays or repairs execution."""
         components: Components = request.app.state.components
         _lookup_run(components, run_id, user_id)
-        return _session_store(components).get_tool_progress(run_id)
+        try:
+            return _session_store(components).get_tool_progress(run_id)
+        except (ValueError, sqlite3.Error) as exc:
+            raise HTTPException(status_code=503, detail="Saved tool progress unavailable.") from exc
 
     @app.get("/runs/{run_id}", response_model=RunRecord)
     async def inspect_run(
@@ -1806,8 +1817,14 @@ def _resolve_workspace_root(raw: str | None) -> str | None:
     """Resolve an optional client path to an absolute directory for the session."""
     if raw is None:
         return None
-    resolved = Path(raw).expanduser().resolve()
-    if not resolved.is_dir():
+    try:
+        resolved = Path(raw).expanduser().resolve()
+        is_directory = resolved.is_dir()
+    except (OSError, RuntimeError, ValueError):
+        raise HTTPException(
+            status_code=400, detail="workspace_root could not be resolved"
+        ) from None
+    if not is_directory:
         raise HTTPException(
             status_code=400,
             detail=f"workspace_root is not a directory: {resolved}",

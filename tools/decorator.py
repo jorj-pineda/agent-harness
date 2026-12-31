@@ -61,6 +61,13 @@ def _build_tool(func: Callable[..., Any], *, name: str | None) -> Tool:
     if len(params) != 1:
         raise ToolError(f"Tool {func.__name__!r} must take exactly one argument (a Pydantic model)")
     (param,) = params
+    if param.kind not in (
+        inspect.Parameter.POSITIONAL_ONLY,
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+    ):
+        raise ToolError(
+            f"Tool {func.__name__!r} must accept its input model as a positional argument"
+        )
 
     try:
         hints = typing.get_type_hints(func)

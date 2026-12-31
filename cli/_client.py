@@ -13,6 +13,7 @@ import math
 import re
 import uuid
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any, Literal
 
 import httpx
@@ -54,12 +55,28 @@ class _RevertJournalIdentity(BaseModel):
 class _CheckpointIdentity(BaseModel):
     checkpoint_id: str = Field(min_length=1, strict=True)
     session_id: str = Field(min_length=1, strict=True)
+    file_count: int = Field(ge=0, strict=True)
+    byte_count: int = Field(ge=0, strict=True)
+    root: str = Field(min_length=1, strict=True)
+    captured_at: str = Field(min_length=1, strict=True)
+    restore_supported: Literal[False] = False
+
+
+class _SavedToolProgressEvent(BaseModel):
+    sequence: int = Field(ge=1, strict=True)
+    type: Literal["tool_start", "tool_end"]
+    tool: str = Field(min_length=1, strict=True)
+    observed_at: str = Field(min_length=1, strict=True)
 
 
 class _ToolProgressIdentity(BaseModel):
     run_id: str = Field(min_length=1, strict=True)
     coverage: Literal["recorded", "not_recorded"]
     read_only: Literal[True] = True
+    observed_events: int = Field(ge=0, strict=True)
+    events: list[_SavedToolProgressEvent] = Field(max_length=200)
+    events_truncated: bool = Field(strict=True)
+    scope_note: str = Field(min_length=1, strict=True)
 
 
 class _TranscriptIssue(BaseModel):
@@ -74,6 +91,7 @@ class _TranscriptReview(BaseModel):
     issues: list[_TranscriptIssue]
     issues_truncated: bool = Field(strict=True)
     read_only: bool = Field(default=True, strict=True)
+    scope_note: str = Field(min_length=1, strict=True)
 
 
 class _WorkspaceReview(BaseModel):
@@ -91,10 +109,14 @@ class _WorkspaceReview(BaseModel):
 
 class _ConfigurationComparisonState(BaseModel):
     status: Literal["matching", "changed", "unknown", "not_recorded", "unavailable"]
+    changed_fields: list[str] = Field(strict=True)
+    unknown_fields: list[str] = Field(strict=True)
 
 
 class _ContextReviewState(BaseModel):
     status: Literal["estimated_fit", "blocked", "unbounded_context", "not_checked"]
+    estimated_prompt_tokens: int | None = Field(ge=0, strict=True)
+    includes_proposed_message: bool = Field(strict=True)
 
 
 class _TranscriptReviewState(BaseModel):
@@ -107,6 +129,7 @@ class _ConfigurationReviewState(BaseModel):
     resume_supported: bool = Field(default=False, strict=True)
     configuration: _ConfigurationComparisonState | None = None
     context: _ContextReviewState | None = None
+    scope_note: str = Field(min_length=1, strict=True)
     transcript: _TranscriptReviewState | None = None
 
 
@@ -172,7 +195,10 @@ class AgentClient:
                 "Server did not acknowledge an inspection-only session. No chat was sent; "
                 "use a server supporting this policy. No automatic retry."
             )
-        return str(data["session_id"])
+        session_id = data.get("session_id") if isinstance(data, dict) else None
+        if not isinstance(session_id, str) or not session_id.strip():
+            raise ValueError("Server did not return a valid session ID. No chat was sent.")
+        return session_id
 
     def continue_session(
         self,
@@ -194,8 +220,11 @@ class AgentClient:
         }
         resp = httpx.post(f"{self._base}/sessions/{session_id}/continue", json=payload, timeout=30)
         resp.raise_for_status()
-        record = dict(resp.json())
-        request = record.get("request", {})
+        record = resp.json()
+        if not isinstance(record, dict):
+            raise ValueError("Unsupported continuation response; inspect the keyed run.")
+        identity = _SavedRunIdentity.model_validate(record)
+        request = record["request"]
         expected_source = {
             "session_id": session_id,
             "turn_id": expected_turn_id,
@@ -208,9 +237,9 @@ class AgentClient:
             or request.get("provider") != provider
             or request.get("continuation_source") != expected_source
             or request["continuation_source"].get("acknowledge_uncaptured_state") is not True
-            or not request.get("session_id")
-            or request.get("session_id") == session_id
-            or not record.get("run_id")
+            or not identity.request.session_id.strip()
+            or identity.request.session_id == session_id
+            or not identity.run_id.strip()
         ):
             raise ValueError("Mismatched continuation response; inspect the keyed run.")
         return record
@@ -431,7 +460,29 @@ class AgentClient:
             params["workspace_root"] = workspace_root
         resp = httpx.get(f"{self._base}/memory", params=params, timeout=30)
         resp.raise_for_status()
-        return dict(resp.json())
+        page = resp.json()
+        if not isinstance(page, dict):
+            raise ValueError("Invalid memory page")
+        notes = page.get("notes")
+        if not isinstance(notes, list) or len(notes) > limit:
+            raise ValueError("Invalid memory page")
+        note_ids: list[int] = []
+        for note in notes:
+            note_id = note.get("id") if isinstance(note, dict) else None
+            if (
+                type(note_id) is not int
+                or note_id < 1
+                or (before_id is not None and note_id >= before_id)
+            ):
+                raise ValueError("Memory note does not match the requested page")
+            note_ids.append(note_id)
+        cursor = page.get("next_before_id")
+        if any(first <= second for first, second in pairwise(note_ids)) or (
+            cursor is not None
+            and (type(cursor) is not int or not note_ids or cursor != note_ids[-1])
+        ):
+            raise ValueError("Invalid memory page order or cursor")
+        return page
 
     def delete_memory(
         self, user_id: str, fact_id: int, expected_fact_sha256: str
@@ -444,7 +495,12 @@ class AgentClient:
         )
         resp.raise_for_status()
         record = dict(resp.json())
-        if record.get("status") != "deleted" or record.get("fact_id") != fact_id:
+        returned_id = record.get("fact_id")
+        if (
+            record.get("status") != "deleted"
+            or type(returned_id) is not int
+            or returned_id != fact_id
+        ):
             raise ValueError("Mismatched memory deletion response; inspect memory.")
         return record
 
@@ -463,7 +519,13 @@ class AgentClient:
         )
         resp.raise_for_status()
         record = dict(resp.json())
-        if record.get("status") != "corrected" or (record.get("note") or {}).get("id") != fact_id:
+        note = record.get("note")
+        returned_id = note.get("id") if isinstance(note, dict) else None
+        if (
+            record.get("status") != "corrected"
+            or type(returned_id) is not int
+            or returned_id != fact_id
+        ):
             raise ValueError("Mismatched memory correction response; inspect memory.")
         return record
 
@@ -491,7 +553,8 @@ class AgentClient:
         note = record.get("note") or {}
         if (
             record.get("status") != "reclassified"
-            or note.get("id") != fact_id
+            or type(note.get("id")) is not int
+            or note["id"] != fact_id
             or "workspace_root" not in note
             or note["workspace_root"] != workspace_root
             or note.get("fact_sha256") != expected_fact_sha256
@@ -502,16 +565,20 @@ class AgentClient:
     def memory_note(self, user_id: str, fact_id: int) -> dict[str, Any]:
         resp = httpx.get(f"{self._base}/memory/{fact_id}", params={"user_id": user_id}, timeout=30)
         resp.raise_for_status()
-        record = dict(resp.json())
-        note = record.get("note") or {}
+        record = resp.json()
+        if not isinstance(record, dict) or not isinstance(record.get("note"), dict):
+            raise ValueError("Unsupported memory detail response; inspect memory.")
+        note = record["note"]
         text = record.get("text")
         if not isinstance(text, str):
             raise ValueError("Missing memory note text")
         encoded = text.encode("utf-8")
         if (
-            note.get("id") != fact_id
+            type(note.get("id")) is not int
+            or note["id"] != fact_id
             or len(encoded) > 4096
-            or note.get("fact_bytes") != len(encoded)
+            or type(note.get("fact_bytes")) is not int
+            or note["fact_bytes"] != len(encoded)
             or note.get("fact_sha256") != hashlib.sha256(encoded).hexdigest()
         ):
             raise ValueError("Mismatched memory detail response; inspect memory.")
@@ -559,12 +626,15 @@ class AgentClient:
         resp = httpx.get(f"{self._base}/runs", params=params, timeout=30)
         resp.raise_for_status()
         records = resp.json()
-        if not isinstance(records, list):
+        if not isinstance(records, list) or len(records) > limit:
             raise ValueError("Unsupported saved run list response")
-        return [
+        validated = [
             self._validate_run_lookup(record, user_id, session_id=session_id, request_id=request_id)
             for record in records
         ]
+        if len({record["run_id"] for record in validated}) != len(validated):
+            raise ValueError("Saved run page contains duplicate runs")
+        return validated
 
     def run(self, user_id: str, run_id: str) -> dict[str, Any]:
         resp = httpx.get(f"{self._base}/runs/{run_id}", params={"user_id": user_id}, timeout=30)
@@ -591,8 +661,10 @@ class AgentClient:
             or record.get("run_id") != run_id
             or record.get("run_status") not in {"finished", "cancelled", "failed", "interrupted"}
             or type(record.get("final_response_available")) is not bool
-            or record.get("max_serialized_bytes") != 32768
+            or type(record.get("max_serialized_bytes")) is not int
+            or record["max_serialized_bytes"] != 32768
             or not isinstance(record.get("source_record_sha256"), str)
+            or re.fullmatch(r"[0-9a-f]{64}", record["source_record_sha256"]) is None
             or not isinstance(record.get("scope_note"), str)
         ):
             raise ValueError("Unsupported recovery review response")
@@ -980,8 +1052,15 @@ class AgentClient:
             identity = _ToolProgressIdentity.model_validate(record)
         except ValueError as exc:
             raise ValueError("Unsupported tool progress response") from exc
-        if identity.run_id != run_id:
-            raise ValueError("Mismatched tool progress response")
+        event_count = len(identity.events)
+        if (
+            identity.run_id != run_id
+            or identity.observed_events < event_count
+            or identity.events_truncated != (identity.observed_events > event_count)
+            or (identity.coverage == "not_recorded" and identity.observed_events != 0)
+            or any(event.sequence != index for index, event in enumerate(identity.events, 1))
+        ):
+            raise ValueError("Mismatched or inconsistent tool progress response")
         return record
 
     @staticmethod
@@ -994,8 +1073,10 @@ class AgentClient:
             identity = _CheckpointIdentity.model_validate(record)
         except ValueError as exc:
             raise ValueError("Unsupported checkpoint metadata response") from exc
-        if identity.session_id != session_id or (
-            checkpoint_id is not None and identity.checkpoint_id != checkpoint_id
+        if (
+            record.get("restore_supported", False) is not False
+            or identity.session_id != session_id
+            or (checkpoint_id is not None and identity.checkpoint_id != checkpoint_id)
         ):
             raise ValueError("Mismatched checkpoint metadata response")
         return record
@@ -1019,9 +1100,12 @@ class AgentClient:
         )
         resp.raise_for_status()
         records = resp.json()
-        if not isinstance(records, list):
+        if not isinstance(records, list) or len(records) > limit:
             raise ValueError("Unsupported checkpoint list response")
-        return [self._validate_checkpoint_lookup(record, session_id) for record in records]
+        validated = [self._validate_checkpoint_lookup(record, session_id) for record in records]
+        if len({record["checkpoint_id"] for record in validated}) != len(validated):
+            raise ValueError("Checkpoint page contains duplicate captures")
+        return validated
 
     def checkpoint(self, user_id: str, session_id: str, checkpoint_id: str) -> dict[str, Any]:
         resp = httpx.get(
@@ -1151,7 +1235,8 @@ class AgentClient:
             timeout=120,
         )
         data = resp.json()
-        if isinstance(data, dict) and data.get("revert_id") is not None:
+        if isinstance(data, dict) and "revert_id" in data:
+            identity = _RevertJournalIdentity.model_validate(data)
             expected = {
                 "user_id": user_id,
                 "run_id": run_id,
@@ -1165,7 +1250,11 @@ class AgentClient:
                 "uncertain": 503,
                 "interrupted": 409,
             }
-            if data.get("request") != expected or codes.get(data.get("status")) != resp.status_code:
+            if (
+                not identity.revert_id.strip()
+                or data.get("request") != expected
+                or codes[identity.status] != resp.status_code
+            ):
                 raise ValueError("Mismatched revert response; inspect the keyed journal.")
             return data
         resp.raise_for_status()
@@ -1198,9 +1287,10 @@ class AgentClient:
             timeout=30,
         )
         resp.raise_for_status()
-        record = dict(resp.json())
+        record = resp.json()
         if (
-            record.get("session_id") != session_id
+            not isinstance(record, dict)
+            or record.get("session_id") != session_id
             or record.get("status")
             not in {"inspected", "partial", "unavailable", "busy", "no_workspace"}
             or record.get("read_only") is not True
@@ -1216,7 +1306,7 @@ class AgentClient:
             if not isinstance(suggestion, dict) or any(
                 not isinstance(suggestion.get(key), list)
                 or not suggestion[key]
-                or not all(isinstance(value, str) for value in suggestion[key])
+                or not all(isinstance(value, str) and value.strip() for value in suggestion[key])
                 for key in ("argv", "evidence")
             ):
                 raise ValueError("Invalid check suggestion")
@@ -1292,8 +1382,13 @@ class AgentClient:
             raise ValueError("Unsupported workspace review response") from exc
         paths = (review.added, review.modified, review.deleted)
         counts = (review.added_count, review.modified_count, review.deleted_count)
+        ignored = record.get("ignored_entries")
+        any_changes = sum(counts) > 0 or (
+            isinstance(ignored, dict) and ignored.get("status") == "changed"
+        )
         if (
-            not review.read_only
+            (review.status == "changed") != any_changes
+            or not review.read_only
             or any(count < len(entries) for count, entries in zip(counts, paths, strict=True))
             or sum(map(len, paths)) > max_paths
             or review.paths_truncated != (sum(counts) > sum(map(len, paths)))
