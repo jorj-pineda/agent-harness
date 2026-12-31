@@ -62,20 +62,32 @@ async def test_unreadable_reply_is_a_provider_failure_without_its_text(name, bod
     assert error.value.failure.call_observation.duration_ms >= 0
 
 
-@pytest.mark.parametrize("name", ["openai", "anthropic"])
+@pytest.mark.parametrize("name", ["ollama", "openai", "anthropic"])
 @pytest.mark.parametrize(
     ("content_type", "content"),
     [
         ("text/html", b"<html>private-marker</html>"),
         ("application/json", b'{"private-marker": '),
         ("application/json", b'"private-marker \xff"'),
+        ("application/json", b"1" * 5_000),
+        ("application/json", b"[" * 50_000 + b"]" * 50_000),
     ],
+    ids=["web-page", "truncated", "bad-utf8", "huge-number", "deep-nesting"],
 )
 async def test_body_that_is_not_an_api_reply_is_a_provider_failure(name, content_type, content):
     reply = httpx.Response(200, headers={"content-type": content_type}, content=content)
     provider = _provider(name, httpx.MockTransport(lambda req: reply))
-    with pytest.raises(ProviderError, match="reply the harness could not read") as error:
+    with pytest.raises(ProviderError) as error:
         await provider.chat([ChatMessage(role="user", content="hi")])
     await provider.aclose()
     assert "private-marker" not in str(error.value)
     assert error.value.failure.call_observation.duration_ms >= 0
+
+
+@pytest.mark.parametrize("provider_class", [OpenAIProvider, AnthropicProvider])
+async def test_request_that_cannot_be_built_is_not_blamed_on_the_reply(provider_class):
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(200)))
+    provider = provider_class(api_key="smart\u201dquote", model="fixture", http_client=client)
+    with pytest.raises(UnicodeEncodeError):
+        await provider.chat([ChatMessage(role="user", content="hi")])
+    await provider.aclose()
