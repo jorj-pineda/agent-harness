@@ -280,12 +280,33 @@ async def test_replace_text_rejects_a_literal_newline_after_a_multiline_docstrin
         )
 
 
-async def test_replace_text_does_not_suggest_text_that_would_break_a_string(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "new_text",
+    [
+        'x = "a\\n"\\ny = 2',
+        "x = 2\\ny = 3\n# Example input: first\\nsecond",
+        'x = 2\\ny = r"""a\\nb"""',
+    ],
+)
+async def test_replace_text_suggests_nothing_when_a_literal_newline_may_be_intended(
+    tmp_path: Path, new_text: str
 ) -> None:
     with pytest.raises(ToolError, match="new_text contains the two characters") as error:
-        await _replace_in_new_file(tmp_path / "a.py", "x = 1\n", "x = 1", 'x = "a\\n"\\ny = 2')
+        await _replace_in_new_file(tmp_path / "a.py", "x = 1\n", "x = 1", new_text)
     assert "new_text with real line breaks is" not in str(error.value)
+
+
+async def test_replace_text_suggests_a_correction_around_plain_strings(tmp_path: Path) -> None:
+    with pytest.raises(ToolError) as error:
+        await _replace_in_new_file(tmp_path / "a.py", "x = 1\n", "x = 1", "x = \"a b\"\\ny = 'b'")
+    assert str(error.value).endswith("new_text with real line breaks is:\nx = \"a b\"\ny = 'b'")
+
+
+async def test_replace_text_rejects_literal_newlines_in_a_file_with_a_byte_order_mark(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ToolError, match="new_text contains the two characters"):
+        await _replace_in_new_file(tmp_path / "a.py", "\ufeffx = 1\n", "x = 1", "x = 2\\ny = 3")
 
 
 @pytest.mark.parametrize(
@@ -297,6 +318,7 @@ async def test_replace_text_does_not_suggest_text_that_would_break_a_string(
         ("a.py", "x = 1\n", "x = 1", 'x = f"{1}\\n"\nprint(x)'),
         ("a.py", "def broken(:\nx = 1\n", "x = 1", 'x = "\\n"'),
         ("a.py", "y = 1\\nz = 2\nx = 1\n", "x = 1", 'x = "\\n"'),
+        ("a.py", "x = 1\\ny = 2\n", "x = 1", 'x = "\\n"'),
         ("a.js", "const x = 1;\n", "1", "/\\n/"),
         ("a.md", "Text\n", "Text", "Use \\n here"),
     ],
