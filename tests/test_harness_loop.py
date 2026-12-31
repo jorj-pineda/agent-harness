@@ -13,6 +13,7 @@ from harness.state import Session
 from providers.base import (
     ChatMessage,
     FinishReason,
+    ProviderCallObservation,
     ProviderResponse,
     TokenUsage,
     ToolCall,
@@ -352,6 +353,32 @@ async def test_truncated_blank_response_keeps_finish_reason_and_does_not_retry()
     assert len(provider.calls) == 1
     assert response.completion_status == "incomplete"
     assert "truncated" in (response.completion_reason or "")
+
+
+@pytest.mark.parametrize(
+    ("content", "thinking_chars", "names_thinking"),
+    [("", 9000, True), ("", 0, False), ("", None, False), ("partial answer", 9000, False)],
+)
+async def test_truncated_reply_says_when_hidden_thinking_used_it_up(
+    content: str, thinking_chars: int | None, names_thinking: bool
+) -> None:
+    reply = _response(content=content, finish_reason="length").model_copy(
+        update={
+            "call_observation": ProviderCallObservation(
+                duration_ms=1.0, thinking_chars=thinking_chars
+            )
+        }
+    )
+    response = await run_turn(
+        session=Session(),
+        user_input="work",
+        provider=FakeProvider([reply]),
+        registry=_registry(),
+    )
+    assert response.completion_status == "incomplete"
+    reason = response.completion_reason or ""
+    assert reason.startswith("The model response was truncated")
+    assert ("hidden thinking" in reason) is names_thinking
 
 
 async def test_truncated_response_is_incomplete_and_does_not_execute_tools() -> None:

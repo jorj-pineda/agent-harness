@@ -48,6 +48,17 @@ def test_empty_response_retains_field_presence_without_inventing_usage(
     assert "private" not in observation.model_dump_json()
 
 
+def test_thinking_is_observed_by_size_and_never_by_text():
+    response = _response_from_ollama(
+        {"message": {"content": "", "thinking": "private idea"}, "done_reason": "length"},
+        fallback_model="local",
+        latency_ms=1.0,
+    )
+    assert response.content == ""
+    assert response.call_observation.thinking_chars == len("private idea")
+    assert "private" not in response.call_observation.model_dump_json()
+
+
 def test_tool_finish_stays_distinct_from_native_terminal_reason():
     response = _response_from_ollama(
         {
@@ -83,6 +94,8 @@ def test_tool_finish_stays_distinct_from_native_terminal_reason():
         {"content_empty": "false"},
         {"tool_call_count": True},
         {"tool_call_count": -1},
+        {"thinking_chars": -1},
+        {"thinking_chars": "12"},
         {"body": "private"},
     ],
 )
