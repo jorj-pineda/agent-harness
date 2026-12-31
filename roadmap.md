@@ -36,6 +36,8 @@ and offline evaluation suites pass cleanly; unattended coding reliability (G3–
      finished 14 of 17 scripted runs, up from 10. Its unscripted runs showed no clear change.
    - Truncated replies that held only hidden thinking say so. The likely cause of the cut-off
      `gemma4:12b` replies is in [the baselines](evals/BASELINES.md#replies-cut-off-at-the-output-limit).
+   - Replies that Ollama abandons partway are reported as errors. Recovering tool calls it could not
+     read needs [a short model test](evals/BASELINES.md#what-could-recover-a-dropped-call).
 5. **Measured coding-quality improvements (open — G3 & G4)**
    - Measure same-model performance on real tasks (`evals/real_run.py`) and held-out tasks
      (`evals/heldout_tasks/v1`) across at least two models under comparable budgets.
