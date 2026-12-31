@@ -205,7 +205,11 @@ def _response_from_ollama(
 
     thinking = message.get("thinking")
     finish: FinishReason
-    if payload.get("done_reason") == "length":
+    # Ollama gives up on a reply that repeats one token by answering 200 with the last
+    # partial chunk, so `done: false` is the only sign that the reply never finished.
+    if payload.get("done") is False:
+        finish = "error"
+    elif payload.get("done_reason") == "length":
         finish = "length"
     elif tool_calls:
         finish = "tool_use"

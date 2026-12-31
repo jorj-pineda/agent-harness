@@ -92,6 +92,15 @@ def _only_hidden_thinking(response: ProviderResponse) -> bool:
     )
 
 
+def _server_stopped_early(response: ProviderResponse) -> bool:
+    observed = response.call_observation
+    return (
+        response.finish_reason == "error"
+        and observed is not None
+        and observed.terminal_reason == "absent"
+    )
+
+
 def _encode_tool_result(value: Any) -> str:
     """Serialize a tool result into the `content` string of a tool message.
 
@@ -424,6 +433,8 @@ async def run_turn(
                     "The model response was truncated: it held only hidden thinking, with no "
                     "answer or tool call. Turn off model thinking or raise the output limit."
                 )
+            elif _server_stopped_early(response):
+                completion_reason = "The model server stopped before finishing the reply."
             break
 
         budget_stop = budget.after_response(
