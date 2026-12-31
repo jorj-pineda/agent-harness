@@ -45,6 +45,8 @@ MAX_COMMAND_OUTPUT_CHARS = 32_000
 MAX_GREP_OUTPUT_BYTES = 2_000_000
 MAX_GREP_FILE_BYTES = 2_000_000
 MAX_GREP_SCAN_BYTES = 16_000_000
+MAX_MISMATCH_EXCERPT_CHARS = 4_000
+MAX_REPORTED_MATCH_LINES = 10
 
 ALLOWED_ROOT_COMMANDS = frozenset({"pytest", "ruff", "mypy", "git", "python", "python3", "npm"})
 ALLOWED_GIT_SUBCOMMANDS = frozenset({"diff", "status", "show"})
@@ -697,8 +699,10 @@ def register_code_tools(
 
 def _replace_mismatch_error(text: str, old_text: str, count: int) -> str:
     if count > 1:
+        lines = _match_lines(text, old_text)
         return (
-            f"Expected exactly one old_text match; found {count}. "
+            f"Expected exactly one old_text match; found {count}, starting at "
+            f"lines {', '.join(map(str, lines))}{', ...' if count > len(lines) else ''}. "
             "Include more surrounding lines in old_text so it matches once."
         )
     # Diagnose only; never use these candidates as edit arguments. Literal source
@@ -722,10 +726,65 @@ def _replace_mismatch_error(text: str, old_text: str, count: int) -> str:
                 "Check new_text for the same extra layer of JSON escaping. No edit was applied; "
                 "arguments were not rewritten."
             )
+    span = _whitespace_only_match(text, old_text)
+    if span is not None:
+        start, end = span
+        first_line = text.count("\n", 0, start) + 1
+        last_line = text.count("\n", 0, end - 1) + 1
+        actual = text[start:end]
+        source = (
+            f"The exact file text is:\n{actual}"
+            if len(actual) <= MAX_MISMATCH_EXCERPT_CHARS
+            else "Read those lines again and copy them exactly."
+        )
+        return (
+            "Expected exactly one old_text match; found 0. old_text differs from "
+            f"lines {first_line}-{last_line} only in whitespace. Resend old_text with the "
+            "file's indentation, spaces and line breaks, and check new_text for the same "
+            f"mistake. No edit was applied. {source}"
+        )
     return (
         "Expected exactly one old_text match; found 0. "
         "Copy old_text exactly from the latest read_file content."
     )
+
+
+def _match_lines(text: str, old_text: str) -> list[int]:
+    lines: list[int] = []
+    position = text.find(old_text)
+    while position >= 0 and len(lines) < MAX_REPORTED_MATCH_LINES:
+        lines.append(text.count("\n", 0, position) + 1)
+        position = text.find(old_text, position + len(old_text))
+    return lines
+
+
+def _whitespace_only_match(text: str, old_text: str) -> tuple[int, int] | None:
+    """Locate the only span equal to old_text once all whitespace is ignored."""
+    wanted = "".join(old_text.split())
+    # A larger file cannot be edited in place, so skip the per-character index.
+    if not wanted or len(text) > MAX_WRITE_BYTES:
+        return None
+    leading = old_text[: len(old_text) - len(old_text.lstrip())]
+    trailing = old_text[len(old_text.rstrip()) :]
+    if "\n" in leading:
+        return None
+    offsets = [index for index, char in enumerate(text) if not char.isspace()]
+    squeezed = "".join(text.split())
+    found = squeezed.find(wanted)
+    if found < 0 or squeezed.find(wanted, found + 1) >= 0:
+        return None
+    start, end = offsets[found], offsets[found + len(wanted) - 1] + 1
+    # Include the first line's indentation so the reported text is complete lines.
+    line_start = text.rfind("\n", 0, start) + 1
+    if not text[line_start:start].strip():
+        start = line_start
+    # Keep a requested final newline, or resending would leave an extra blank line.
+    if "\n" in trailing:
+        line_end = text.find("\n", end) + 1 or len(text)
+        if text[end:line_end].strip():
+            return None
+        end = line_end
+    return start, end
 
 
 def _validate_command_argv(argv: list[str]) -> None:
