@@ -59,6 +59,21 @@ async def test_ignore_names_are_literal_and_do_not_hide_similar_names(
     ]
 
 
+@pytest.mark.parametrize("backend", ["rg", "python"])
+async def test_ignored_folder_in_another_letter_case_cannot_use_up_the_search_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
+) -> None:
+    select_backend(backend, monkeypatch)
+    (tmp_path / "Node_Modules").mkdir()
+    (tmp_path / "Node_Modules" / "big.js").write_text("needle " * 400_000)
+    (tmp_path / "app.js").write_text("needle\n")
+    reg = registry(tmp_path, ("node_modules",))
+    for glob in (None, "*.js"):
+        assert await reg.invoke("grep_repo", {"pattern": "needle", "glob": glob}) == [
+            {"path": "app.js", "line": 1, "text": "needle"}
+        ]
+
+
 async def test_fallback_does_not_read_outside_symlink_or_walk_ignored_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
