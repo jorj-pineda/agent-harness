@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import NamedTuple
 
 from workspace.npm import npm_test_prefix
 
@@ -19,39 +20,93 @@ RUN_COMMAND_TOOL_NAME = "run_command"
 PROJECT_CHECK_TOOL_NAME = "run_project_check"
 
 
+class _CheckOptions(NamedTuple):
+    """Options that let a check tool exit 0 without judging the project's code."""
+
+    long: frozenset[str]
+    short: str
+    # Short options whose value may be attached, so `-kVersion` is not read as `-V`.
+    short_with_value: str
+
+
+_RUFF = _CheckOptions(
+    long=frozenset(
+        {
+            "--help",
+            "--version",
+            "--exit-zero",
+            "--show-files",
+            "--show-settings",
+            "--add-noqa",
+            "--fix-only",
+            "--diff",
+            "--stdin-filename",
+            "-",
+        }
+    ),
+    short="hVe",
+    short_with_value="o",
+)
+_PYTEST = _CheckOptions(
+    long=frozenset(
+        {
+            "--help",
+            "--version",
+            "--co",
+            "--collect-only",
+            "--cache-show",
+            "--fixtures",
+            "--funcargs",
+            "--fixtures-per-test",
+            "--markers",
+            "--setup-only",
+            "--setup-plan",
+        }
+    ),
+    short="hV",
+    short_with_value="kmrWcpon",
+)
+_MYPY = _CheckOptions(
+    long=frozenset({"--help", "--version", "--command"}),
+    short="hVc",
+    short_with_value="Omp",
+)
+
+
+def _skips_checking(args: list[str], options: _CheckOptions) -> bool:
+    for arg in args:
+        name = arg.split("=", 1)[0]
+        if name in options.long:
+            return True
+        if arg.startswith("--"):
+            # mypy accepts any unambiguous abbreviation, such as `--vers`.
+            if options is _MYPY and len(name) > 2 and any(o.startswith(name) for o in options.long):
+                return True
+        elif arg.startswith("-"):
+            for letter in arg[1:]:
+                if letter in options.short:
+                    return True
+                if letter in options.short_with_value:
+                    break
+    return False
+
+
 def is_verification_command(argv: list[str]) -> bool:
-    """True when argv is an allowlisted verification invocation."""
+    """True when argv is an allowlisted invocation that really checks the project."""
     if not argv or any("\r" in token for token in argv):
-        return False
-    if any(
-        arg in {"--version", "-V", "--help", "-h", "--collect-only", "--co"} for arg in argv[1:]
-    ):
         return False
     root = argv[0]
     if root == "npm":
         return npm_test_prefix(argv) is not None
     if root == "ruff":
-        return argv[1:2] == ["check"] and not {
-            "--exit-zero",
-            "--show-files",
-            "--show-settings",
-        }.intersection(argv[2:])
+        return argv[1:2] == ["check"] and not _skips_checking(argv[2:], _RUFF)
     if root == "mypy":
-        return True
+        return not _skips_checking(argv[1:], _MYPY)
     if root == "pytest":
-        args = argv[1:]
-    elif root in {"python", "python3"} and argv[1:3] == ["-m", "pytest"]:
-        args = argv[3:]
-    else:
-        return False
-    return not {
-        "--fixtures",
-        "--funcargs",
-        "--fixtures-per-test",
-        "--markers",
-        "--setup-only",
-        "--setup-plan",
-    }.intersection(args)
+        return not _skips_checking(argv[1:], _PYTEST)
+    if root in {"python", "python3"} and argv[1:3] == ["-m", "pytest"]:
+        return not _skips_checking(argv[3:], _PYTEST)
+    return False
 
 
 def harvest_files_touched(tool_calls: list[ToolCallRecord]) -> list[str]:
