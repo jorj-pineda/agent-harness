@@ -359,7 +359,7 @@ async def test_truncated_blank_response_keeps_finish_reason_and_does_not_retry()
     ("content", "thinking_chars", "names_thinking"),
     [("", 9000, True), ("", 0, False), ("", None, False), ("partial answer", 9000, False)],
 )
-async def test_truncated_reply_says_when_hidden_thinking_used_it_up(
+async def test_truncated_reply_says_when_it_held_only_hidden_thinking(
     content: str, thinking_chars: int | None, names_thinking: bool
 ) -> None:
     reply = _response(content=content, finish_reason="length").model_copy(

@@ -203,6 +203,7 @@ def _response_from_ollama(
         for tc in raw_tool_calls
     ]
 
+    thinking = message.get("thinking")
     finish: FinishReason
     if payload.get("done_reason") == "length":
         finish = "length"
@@ -229,6 +230,7 @@ def _response_from_ollama(
             terminal_reason=_terminal_reason(payload),
             content_empty=not bool(message.get("content", "") or ""),
             tool_call_count=len(tool_calls),
+            thinking_chars=len(thinking) if isinstance(thinking, str) else None,
         ),
     )
 

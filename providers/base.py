@@ -157,6 +157,12 @@ class ProviderCallObservation(BaseModel):
     )
     content_empty: bool | None = Field(default=None, strict=True)
     tool_call_count: int | None = Field(default=None, ge=0, strict=True)
+    thinking_chars: int | None = Field(
+        default=None,
+        ge=0,
+        strict=True,
+        description="Length of the thinking text the adapter dropped; null if unreported.",
+    )
 
 
 class ProviderResponse(BaseModel):
