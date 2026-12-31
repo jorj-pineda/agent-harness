@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,25 @@ async def test_configured_check_is_shown_in_shared_system_prompt(tmp_path: Path)
             registry=build_registry(fact_store=store, user_id="dev", workspace_root=str(tmp_path)),
         )
     assert '["pytest", "-q", "test_calc.py"]' in provider.calls[0][0][0].content
+
+
+async def test_blocked_python_command_names_the_configured_check(tmp_path: Path) -> None:
+    check = ["python", "-m", "pytest", "-q"]
+    (tmp_path / "test_a.py").write_text("def test_ok():\n    pass\n", encoding="utf-8")
+    with FactStore(tmp_path / "memory.db") as store:
+        registry = build_registry(
+            fact_store=store,
+            user_id="dev",
+            workspace_root=str(tmp_path),
+            project_check_argv=check,
+        )
+        with pytest.raises(ToolError) as error:
+            await registry.invoke("run_command", {"argv": ["python3", "test_a.py"]})
+        message = str(error.value)
+        command = json.loads(message[message.index("{") :])
+        # Any other command leaves the turn unverified, even if its tests pass.
+        assert command == {"argv": check}
+        assert (await registry.invoke("run_command", command))["success"] is True
 
 
 @pytest.mark.parametrize("toolset", ["full", "whole_file"])
