@@ -6,6 +6,7 @@ structured results (repo-relative paths, line numbers) for downstream grounding.
 
 from __future__ import annotations
 
+import asyncio
 import difflib
 import hashlib
 import logging
@@ -14,6 +15,7 @@ import re
 import shutil
 import stat
 import tempfile
+import threading
 from collections.abc import Iterator, Mapping
 from fnmatch import fnmatch
 from pathlib import Path
@@ -366,7 +368,16 @@ def build_code_tools(
             regex = re.compile(args.pattern)
         except re.error as exc:
             raise ToolError(f"Invalid regex pattern: {exc}") from exc
-        return _grep_python(workspace, target, regex, args.glob)
+        # Cancellation cannot interrupt a thread: ask the scan to stop, then let it settle.
+        stopped = threading.Event()
+        scan = asyncio.create_task(
+            asyncio.to_thread(_grep_python, workspace, target, regex, args.glob, stopped)
+        )
+        try:
+            return await asyncio.shield(scan)
+        finally:
+            stopped.set()
+            await asyncio.gather(scan, return_exceptions=True)
 
     def list_dir(args: ListDirInput) -> list[dict[str, str]]:
         log.info("code_tool=list_dir path=%s", args.path)
@@ -898,10 +909,13 @@ def _grep_python(
     target: Path,
     regex: re.Pattern[str],
     glob: str | None,
+    stopped: threading.Event,
 ) -> list[dict[str, Any]]:
     hits: list[dict[str, Any]] = []
     bytes_read = 0
     for file_path in _iter_files(workspace, target):
+        if stopped.is_set():
+            break
         if glob and not fnmatch(file_path.name, glob):
             continue
         try:
