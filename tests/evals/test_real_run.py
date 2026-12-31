@@ -4,6 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 
+import httpx
 import pytest
 
 from evals import real_run
@@ -11,6 +12,7 @@ from evals.real_run import load_tasks, run_task, summarize, summary_markdown, va
 from harness.config import Settings
 from harness.prompts import BASE_SYSTEM_PROMPT, PROMPT_VERSION
 from providers.base import ToolCall
+from providers.ollama import OllamaProvider
 from tests.api.conftest import ScriptedProvider, make_response
 
 
@@ -245,6 +247,33 @@ async def test_summary_counts_acceptance_false_completion_and_terminations() -> 
     assert harness["unreported_token_attempts"] == 1
     assert [r.attempt for r in results] == [1, 2]
     assert "| divide_zero | 1/2 |" in summary_markdown(summary)
+
+
+@pytest.mark.parametrize("mode", ["harness", "minimal"])
+async def test_report_keeps_the_size_of_hidden_thinking_and_not_its_text(
+    tmp_path: Path, mode: real_run.Mode
+) -> None:
+    thinking = "private idea"
+    reply = {"message": {"content": "Done.", "thinking": thinking}, "done_reason": "stop"}
+    provider = OllamaProvider(
+        host="http://fake",
+        model="fixture",
+        embed_model="fixture",
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=reply)),
+    )
+    try:
+        result = await run_task(
+            load_tasks()[0], provider=provider, settings=Settings(_env_file=None), mode=mode
+        )
+    finally:
+        await provider.aclose()
+    path = tmp_path / "report.json"
+    real_run.write_report(path, "2026-12-31T00:00:00Z", [result])
+    report = path.read_text(encoding="utf-8")
+    trace = json.loads(report)["results"][0]["turn_trace"]
+    replies = [record for record in trace if record["kind"] == "response"]
+    assert [r["call_observation"]["thinking_chars"] for r in replies] == [len(thinking)]
+    assert thinking not in report
 
 
 def test_cli_repeats_both_modes_and_alternates_order(
