@@ -72,6 +72,7 @@ The stub picks its script from a phrase in your message:
 | Phrase | What the stub asks for |
 |---|---|
 | `fix divide` | `read_file`, `replace_text`, `run_command` with pytest, then an answer |
+| `misquote divide` | `read_file`, a `replace_text` with lost indentation that fails, a corrected `replace_text` copied from the error, `run_command` with pytest, then an answer |
 | `explain divide` | `read_file`, then an answer |
 | `force edit` | `write_file` over `calc.py`, then an answer |
 | `remember check` | `remember_fact`, then an answer |
