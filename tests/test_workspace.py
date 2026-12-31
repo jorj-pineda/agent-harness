@@ -52,3 +52,26 @@ def test_relative_str_returns_posix_path() -> None:
 def test_workspace_rejects_embedded_null_before_resolution(tmp_path: Path) -> None:
     with pytest.raises(WorkspaceError, match="null character"):
         Workspace(root=tmp_path).resolve("file\x00name", must_exist=False)
+
+
+@pytest.mark.parametrize(
+    "path", [".GIT/config", ".Git/hooks/new", "sub/.gIt", "Node_Modules/pkg", ".VENV"]
+)
+def test_workspace_ignores_folders_whatever_their_letter_case(tmp_path: Path, path: str) -> None:
+    # The default macOS file system opens .git for each of these spellings.
+    workspace = Workspace(root=tmp_path)
+    with pytest.raises(WorkspaceError, match="ignored"):
+        workspace.resolve(path, must_exist=False)
+    assert workspace.is_ignored(Path(path))
+
+
+def test_workspace_only_ignores_whole_folder_names(tmp_path: Path) -> None:
+    workspace = Workspace(root=tmp_path)
+    for path in (".GITIGNORE", ".github/workflows/ci.yml", "my.git/a"):
+        assert workspace.resolve(path, must_exist=False) == workspace.root / path
+
+
+def test_workspace_matches_custom_ignored_names_in_any_letter_case(tmp_path: Path) -> None:
+    workspace = Workspace(root=tmp_path, ignore_globs=("Build",))
+    with pytest.raises(WorkspaceError, match="ignored"):
+        workspace.resolve("build/out.txt", must_exist=False)

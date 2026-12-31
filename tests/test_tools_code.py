@@ -1059,3 +1059,14 @@ async def test_run_command_still_rejects_malformed_pytest_tokens(
     register_code_tools(reg, workspace=Workspace(root=tmp_path))
     with pytest.raises(ToolError, match="non-empty single-line strings"):
         await reg.invoke("run_command", {"argv": ["python3", "-m", "pytest", token]})
+
+
+async def test_write_file_cannot_plant_a_git_hook_with_another_letter_case(tmp_path: Path) -> None:
+    hooks = tmp_path / ".git" / "hooks"
+    hooks.mkdir(parents=True)
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    with pytest.raises(ToolError, match="Path is ignored"):
+        await reg.invoke("write_file", {"path": ".GIT/hooks/pre-commit", "content": "exit 0"})
+    assert list(hooks.iterdir()) == []
+    assert [child.name for child in tmp_path.iterdir()] == [".git"]
