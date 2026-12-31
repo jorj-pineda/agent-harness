@@ -10,6 +10,7 @@ check records, and workspace diffs provide separate observed run evidence.
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Iterable
 from typing import Any
 
@@ -121,7 +122,18 @@ class Grounder:
             if call.error is not None or not isinstance(call.result, list):
                 continue
             for hit in call.result:
-                if isinstance(hit, dict) and "chunk_id" in hit and "score" in hit:
+                if not isinstance(hit, dict):
+                    continue
+                chunk_id, score = hit.get("chunk_id"), hit.get("score")
+                if not isinstance(chunk_id, str) or not chunk_id:
+                    continue
+                if isinstance(score, bool) or not isinstance(score, (int, float)):
+                    continue
+                try:
+                    finite = math.isfinite(score)
+                except OverflowError:
+                    continue
+                if finite:
                     yield hit
 
     def _collect_code_hits(
@@ -137,11 +149,16 @@ class Grounder:
                 yield from self._hits_from_grep(call.result)
 
     def _hits_from_read_file(self, result: Any) -> Iterable[dict[str, Any]]:
-        if not isinstance(result, dict) or "path" not in result:
+        if not isinstance(result, dict):
             return
-        path = str(result["path"])
-        start = int(result.get("start_line", 1))
-        end = int(result.get("end_line", start))
+        path = result.get("path")
+        start, end = result.get("start_line"), result.get("end_line")
+        if (
+            not isinstance(path, str)
+            or not path
+            or (type(start) is not int or type(end) is not int or not 1 <= start <= end)
+        ):
+            return
         snippet = result.get("content")
         snippet_str = snippet if isinstance(snippet, str) else None
         citation = CodeCitation(
@@ -156,10 +173,11 @@ class Grounder:
         if not isinstance(result, list):
             return
         for hit in result:
-            if not isinstance(hit, dict) or "path" not in hit or "line" not in hit:
+            if not isinstance(hit, dict):
                 continue
-            line = int(hit["line"])
-            path = str(hit["path"])
+            line, path = hit.get("line"), hit.get("path")
+            if type(line) is not int or line < 1 or not isinstance(path, str) or not path:
+                continue
             text = hit.get("text")
             snippet = text if isinstance(text, str) else None
             citation = CodeCitation(path=path, start_line=line, end_line=line, snippet=snippet)

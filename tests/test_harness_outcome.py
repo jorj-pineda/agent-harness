@@ -100,6 +100,27 @@ async def test_real_collection_success_does_not_mean_failing_test_passed(tmp_pat
     assert verification_status([call]) == "not_run"
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["pytest", "--fixtures"],
+        ["pytest", "--funcargs"],
+        ["pytest", "--fixtures-per-test"],
+        ["pytest", "--markers"],
+        ["python3", "-m", "pytest", "--setup-only"],
+        ["python", "-m", "pytest", "--setup-plan"],
+        ["ruff", "check", "--show-files"],
+        ["ruff", "check", "--show-settings"],
+    ],
+)
+def test_inspection_only_invocations_do_not_count_as_verification(argv):
+    assert not is_verification_command(argv)
+    call = ToolCallRecord(
+        name="run_command", arguments={"argv": argv}, result={"exit_code": 0, "success": True}
+    )
+    assert verification_status([call]) == "not_run"
+
+
 def test_ruff_forced_success_cannot_certify_or_be_configured_as_verification():
     from pydantic import ValidationError
 
@@ -186,6 +207,13 @@ def test_harvest_patch_summary_formats_successful_writes() -> None:
         "calc.py (180 bytes written)",
         "note.txt (12 bytes written)",
     ]
+
+
+@pytest.mark.parametrize("invalid", [True, -1, "12", None])
+def test_patch_summary_omits_untrustworthy_byte_counts(invalid):
+    call = ToolCallRecord(name="write_file", result={"path": "a.py", "bytes_written": invalid})
+    assert harvest_patch_summary([call]) == ["a.py"]
+    assert harvest_files_touched([call]) == ["a.py"]
 
 
 def test_harvest_targeted_replacement_counts_as_file_edit() -> None:

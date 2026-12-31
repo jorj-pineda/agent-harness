@@ -347,3 +347,13 @@ def test_exact_selection_file_byte_limit_accepts_and_overflow_refuses(tmp_path):
         path.write_bytes(path.read_bytes() + b" ")
         overflow = runner.invoke(app, args(rid, path))
         assert overflow.exit_code == 1 and post.call_count == 1
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_recovery_selection_loader_refuses_non_json_constants(tmp_path, constant):
+    from cli.main import _read_recovery_selection
+
+    path = tmp_path / "selection.json"
+    path.write_text('{"spans":[{"start_line":' + constant + "}]}")
+    with pytest.raises(ValueError, match="not valid JSON"):
+        _read_recovery_selection(path)

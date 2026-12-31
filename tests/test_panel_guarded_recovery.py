@@ -87,7 +87,16 @@ const bypass=async panel=>{
   assert.match(p.get('recovery-submit-results').textContent,/Completion: unknown; checks: unknown; lifecycle: running/);
   assert(p.context.recoverySubmitPanel.blocksWork());await bypass(p);
   // Cancellation targets only the validated fork and does not imply final cleanup.
-  next={status:'requested'};await p.get('cancel-recovery').fire('click');
+  for(const [httpStatus,detail] of [[200,'accepted'],[202,' ']]){
+    const before=p.calls.length;
+    next=()=>({ok:true,status:httpStatus,text:async()=>JSON.stringify({status:'requested',detail})});
+    await p.get('cancel-recovery').fire('click');
+    assert.equal(p.calls.length,before+1);
+    assert.match(p.get('recovery-submit-status').textContent,/unconfirmed/);
+    assert(!p.get('cancel-recovery').disabled);
+  }
+  next=()=>({ok:true,status:202,text:async()=>JSON.stringify({status:'requested',detail:'accepted'})});
+  await p.get('cancel-recovery').fire('click');
   assert.equal(p.calls.at(-1).url,`/sessions/${data.running.request.session_id}/cancel`);
   assert.deepEqual(JSON.parse(p.calls.at(-1).options.body),{user_id:'dev'});
   assert.match(p.get('recovery-submit-status').textContent,/still be settling/);
@@ -214,6 +223,52 @@ const bypass=async panel=>{
     assert.equal(storage.get(turnKey),JSON.stringify(turn));
   }
   storage.delete(turnKey);
+  const continuation={...turn,kind:'continuation',expected_turn_id:'source-turn',
+    acknowledge_uncaptured_state:true,fork_session_id:'fork-session'};
+  const fork={...savedTurn,request:{...turn,session_id:'fork-session',continuation_source:{
+    session_id:turn.session_id,turn_id:'source-turn',acknowledge_uncaptured_state:true,
+  }}};
+  for (const [pending,records] of [
+    [turn,[{...savedTurn,request:{...turn,message:'different'}}]],
+    [turn,[{...savedTurn,request:{...turn,provider:'other'}}]],
+    [turn,[{...savedTurn,request:{...turn,recovery_source:{}}}]],
+    [turn,[savedTurn,savedTurn]],
+    [continuation,[{...fork,request:{...fork.request,session_id:'different-fork'}}]],
+    [continuation,[{...fork,request:{...fork.request,continuation_source:{
+      ...fork.request.continuation_source,turn_id:'different-turn',
+    }}}]],
+  ]) {
+    const raw=JSON.stringify(pending);
+    storage.set(turnKey,raw);p=boot();next=records;
+    await p.get('check-run').fire('click');
+    assert.equal(p.calls.length,1);
+    assert.equal(p.calls[0].url,'/runs?user_id=dev&request_id=turn-1');
+    assert.match(p.get('messages').textContent,/does not match the retained submission/);
+    assert.equal(vm.runInContext('reviewTarget',p.context),null);
+    assert.equal(storage.get(turnKey),raw);
+  }
+  for (const [pending,record] of [[turn,savedTurn],[continuation,fork]]) {
+    storage.set(turnKey,JSON.stringify(pending));p=boot();next=[record];
+    await p.get('check-run').fire('click');
+    assert.equal(vm.runInContext('reviewTarget.runId',p.context),record.run_id);
+    assert(!storage.has(turnKey));
+  }
+  // Viewing history can display another run without adopting it as retained work.
+  for (const [pending,record] of [
+    [turn,{...savedTurn,request:{...turn,message:'different'}}],
+    [continuation,{...fork,status:'running',request:{...fork.request,session_id:'different-fork'}}],
+  ]) {
+    const raw=JSON.stringify(pending);
+    storage.set(turnKey,raw);p=boot();next=record;
+    await vm.runInContext('inspectRun("run-1")',p.context);
+    assert.equal(vm.runInContext('reviewTarget.runId',p.context),record.run_id);
+    assert.equal(storage.get(turnKey),raw);
+    assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(pendingRequest)',p.context)),pending);
+    assert(p.get('new-session').disabled);
+  }
+  storage.set(turnKey,JSON.stringify(continuation));p=boot();next=fork;
+  await vm.runInContext('inspectRun("run-1")',p.context);
+  assert(!storage.has(turnKey));
   console.log('Actual app + panel guarded submission/restart/retry/cancel contract passed.');
 })().catch(error=>{console.error(error);process.exit(1);});
 """

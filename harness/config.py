@@ -120,14 +120,20 @@ class Settings(BaseSettings):
     def validate_compatible_url(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        parsed = urlsplit(value)
+        try:
+            parsed = urlsplit(value)
+            port = parsed.port
+        except ValueError:
+            raise ValueError("Invalid OpenAI-compatible base URL host or port") from None
         if (
             parsed.scheme not in {"http", "https"}
             or not parsed.hostname
-            or parsed.username
-            or parsed.password
-            or parsed.query
-            or parsed.fragment
+            or parsed.username is not None
+            or parsed.password is not None
+            or port == 0
+            or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value)
+            or "?" in value
+            or "#" in value
         ):
             raise ValueError(
                 "OpenAI-compatible base URL must be HTTP(S) without credentials or query"
@@ -221,7 +227,9 @@ class Settings(BaseSettings):
     def validate_project_check(cls, value: list[str] | None) -> list[str] | None:
         if value is None:
             return None
-        if not value or any(not token or "\n" in token or "\x00" in token for token in value):
+        if not value or any(
+            not token or "\n" in token or "\r" in token or "\x00" in token for token in value
+        ):
             raise ValueError("Project check must be a non-empty single-line argv list")
         if not is_verification_command(value):
             raise ValueError(

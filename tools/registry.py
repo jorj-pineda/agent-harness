@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import math
 from collections.abc import Iterator
 from typing import Any
 
@@ -69,11 +70,20 @@ class ToolRegistry:
         effective_timeout = timeout if timeout is not None else tool.timeout_seconds
         if effective_timeout is None:
             effective_timeout = DEFAULT_INVOKE_TIMEOUT_S
+        if (
+            isinstance(effective_timeout, bool)
+            or not math.isfinite(effective_timeout)
+            or effective_timeout <= 0
+        ):
+            raise ToolError("Tool timeout must be finite and positive")
+        deadline = asyncio.timeout(effective_timeout)
         try:
-            async with asyncio.timeout(effective_timeout):
+            async with deadline:
                 return await _execute_and_settle(tool, validated)
         except TimeoutError as exc:
-            raise ToolError(f"Tool {name!r} timed out after {effective_timeout}s") from exc
+            if deadline.expired():
+                raise ToolError(f"Tool {name!r} timed out after {effective_timeout}s") from exc
+            raise ToolError(f"Tool {name!r} reported a timeout before its deadline") from exc
         except ToolError:
             raise
         except Exception as exc:
@@ -97,7 +107,9 @@ async def _execute_and_settle(tool: Tool, validated: BaseModel) -> Any:
     Further cancellation of the caller cannot abandon that cleanup. Deadlines
     may therefore be exceeded; they do not imply hard execution-time bounds.
     """
-    is_async = inspect.iscoroutinefunction(tool.fn)
+    is_async = inspect.iscoroutinefunction(tool.fn) or inspect.iscoroutinefunction(
+        type(tool.fn).__call__
+    )
     task = asyncio.create_task(
         tool.fn(validated) if is_async else asyncio.to_thread(tool.fn, validated)
     )

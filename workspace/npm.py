@@ -13,7 +13,7 @@ def npm_test_prefix(argv: list[str]) -> str | None:
     """
     if not argv or argv[0] != "npm":
         return None
-    if any(not arg or "\n" in arg or "\x00" in arg for arg in argv):
+    if any(not arg or "\n" in arg or "\r" in arg or "\x00" in arg for arg in argv):
         return None
     rest = argv[1:]
     prefix = "."

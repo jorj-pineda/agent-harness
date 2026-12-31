@@ -5,7 +5,8 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -59,6 +60,22 @@ async def test_grep_repo_handles_single_file_option_pattern_and_colon_path(tmp_p
     assert hits == [{"path": "module:one.py", "line": 2, "text": "-needle: found"}]
 
 
+async def test_grep_repo_keeps_newlines_in_ripgrep_filenames(tmp_path: Path) -> None:
+    if not shutil.which("rg"):
+        pytest.skip("ripgrep is required for this regression")
+    name = "line\nbreak.py"
+    (tmp_path / name).write_bytes(b"needle first\r\nmiss\nneedle last")
+    (tmp_path / "other.py").write_text("needle also\n")
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    hits = await reg.invoke("grep_repo", {"pattern": "needle"})
+    assert sorted((hit["path"], hit["line"], hit["text"]) for hit in hits) == [
+        (name, 1, "needle first"),
+        (name, 3, "needle last"),
+        ("other.py", 1, "needle also"),
+    ]
+
+
 async def test_read_file_large_file_in_bounded_slices_and_hash(tmp_path: Path) -> None:
     target = tmp_path / "large.py"
     target.write_bytes(b"line\n" * 60_000)
@@ -79,6 +96,17 @@ async def test_read_file_large_file_in_bounded_slices_and_hash(tmp_path: Path) -
         await reg.invoke("read_file", {"path": "large.py"})
 
 
+async def test_grep_fallback_line_numbers_match_read_file(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("tools.code.shutil.which", lambda _name: None)
+    (tmp_path / "source.txt").write_bytes("first\r\nleft\rright\u2028needle\nplain\n".encode())
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    hits = await reg.invoke("grep_repo", {"pattern": "needle"})
+    assert hits == [{"path": "source.txt", "line": 2, "text": "left\rright\u2028needle"}]
+    selected = await reg.invoke("read_file", {"path": "source.txt", "start_line": 2, "end_line": 2})
+    assert selected["content"] == hits[0]["text"]
+
+
 async def test_read_file_empty_and_oversized_selected_line(tmp_path: Path) -> None:
     (tmp_path / "empty.py").write_bytes(b"")
     (tmp_path / "long.py").write_bytes(b"a" * 256_001)
@@ -88,6 +116,18 @@ async def test_read_file_empty_and_oversized_selected_line(tmp_path: Path) -> No
     assert (empty["content"], empty["total_lines"], empty["end_line"]) == ("", 0, 0)
     with pytest.raises(ToolError, match="Selected range exceeds"):
         await reg.invoke("read_file", {"path": "long.py", "start_line": 1, "end_line": 1})
+
+
+async def test_grep_fallback_skips_discovered_file_symlink_aliases(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr("tools.code.shutil.which", lambda _name: None)
+    (tmp_path / "source.txt").write_text("needle\n")
+    (tmp_path / "alias.txt").symlink_to("source.txt")
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    hits = await reg.invoke("grep_repo", {"pattern": "needle"})
+    assert hits == [{"path": "source.txt", "line": 1, "text": "needle"}]
 
 
 async def test_replace_text_returns_diff_and_refuses_stale_or_ambiguous_edits(
@@ -131,6 +171,29 @@ async def test_replace_text_returns_diff_and_refuses_stale_or_ambiguous_edits(
                 "expected_sha256": read["sha256"],
             },
         )
+
+
+async def test_replace_diff_keeps_lf_coordinates_and_marks_unterminated_lines(tmp_path):
+    raw = "prefix\rold\u2028suffix".encode()
+    target = tmp_path / "a.py"
+    target.write_bytes(raw)
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    result = await reg.invoke(
+        "replace_text",
+        {
+            "path": "a.py",
+            "old_text": "old",
+            "new_text": "new",
+            "expected_sha256": hashlib.sha256(raw).hexdigest(),
+        },
+    )
+    assert result["diff"] == (
+        "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n"
+        "-prefix\rold\u2028suffix\n\\ No newline at end of file\n"
+        "+prefix\rnew\u2028suffix\n\\ No newline at end of file\n"
+    )
+    assert target.read_bytes() == "prefix\rnew\u2028suffix".encode()
 
 
 async def test_replace_text_mismatch_errors_say_how_to_fix_the_call(tmp_path: Path) -> None:
@@ -289,11 +352,47 @@ async def test_replace_text_rejects_escape_non_utf8_and_noop(tmp_path: Path) -> 
         )
 
 
+async def test_invalid_utf8_replacement_preserves_existing_file_and_never_creates_temp(tmp_path):
+    target = tmp_path / "a.py"
+    raw = b"original"
+    target.write_bytes(raw)
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    with pytest.raises(ToolError, match="valid UTF-8 replacement text"):
+        await reg.invoke(
+            "replace_text",
+            {
+                "path": "a.py",
+                "old_text": "original",
+                "new_text": "\ud800",
+                "expected_sha256": hashlib.sha256(raw).hexdigest(),
+            },
+        )
+    assert target.read_bytes() == raw
+    assert list(tmp_path.iterdir()) == [target]
+
+
 async def test_list_dir_lists_fixture_files(registry: ToolRegistry) -> None:
     entries = await registry.invoke("list_dir", {"path": "."})
     names = {e["path"] for e in entries}
     assert "calc.py" in names
     assert "test_calc.py" in names
+
+
+async def test_list_dir_stops_at_entry_cap_before_sorting(tmp_path, monkeypatch):
+    def entries():
+        for name in ("b", "a", "overflow"):
+            yield SimpleNamespace(name=name)
+        pytest.fail("list_dir read past its first overflow entry")
+
+    scandir = MagicMock()
+    scandir.return_value.__enter__.return_value = entries()
+    monkeypatch.setattr("tools.code.os.scandir", scandir)
+    monkeypatch.setattr("tools.code.MAX_LIST_ENTRIES", 2)
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    with pytest.raises(ToolError, match="exceeded 2 entries"):
+        await reg.invoke("list_dir", {})
 
 
 async def test_tree_respects_depth(registry: ToolRegistry) -> None:
@@ -330,6 +429,23 @@ async def test_git_status_on_initialized_repo(git_repo: Path) -> None:
     assert "tracked.txt" in result["stdout"] or result["stdout"] == ""
 
 
+@pytest.fixture
+def pathspec_repo(git_repo: Path) -> Path:
+    for name in ("file[1].py", "file1.py"):
+        (git_repo / name).write_text("original\n")
+        subprocess.run(["git", "add", "--", name], cwd=git_repo, check=True)
+        (git_repo / name).write_text(f"changed {name}\n")
+    return git_repo
+
+
+async def test_git_diff_uses_literal_path_with_glob_characters(pathspec_repo: Path) -> None:
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=pathspec_repo))
+    result = await reg.invoke("git_diff", {"path": "file[1].py"})
+    assert "+changed file[1].py" in result["stdout"]
+    assert "file1.py" not in result["stdout"]
+
+
 async def test_write_file_jailed_to_workspace(workspace: Workspace, registry: ToolRegistry) -> None:
     result = await registry.invoke(
         "write_file",
@@ -347,6 +463,18 @@ async def test_write_file_rejects_escape(registry: ToolRegistry) -> None:
         )
 
 
+async def test_write_file_invalid_utf8_leaves_workspace_untouched(tmp_path: Path) -> None:
+    existing = tmp_path / "existing.txt"
+    existing.write_text("original")
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    for name in ("existing.txt", "missing/new.txt"):
+        with pytest.raises(ToolError, match="valid UTF-8"):
+            await reg.invoke("write_file", {"path": name, "content": "\ud800"})
+    assert existing.read_text() == "original"
+    assert not (tmp_path / "missing").exists()
+
+
 async def test_run_command_pytest_on_fixture(workspace: Workspace, registry: ToolRegistry) -> None:
     result = await registry.invoke(
         "run_command",
@@ -354,6 +482,18 @@ async def test_run_command_pytest_on_fixture(workspace: Workspace, registry: Too
     )
     assert result["argv"] == ["pytest", "test_calc.py", "-q"]
     assert result["success"] is False  # divide bug in fixture
+
+
+@pytest.mark.parametrize(
+    "argv", [["pytest", "test_a.py\r"], ["npm", "run", "test:run", "--", "a\rb"]]
+)
+async def test_run_command_rejects_carriage_return_before_dispatch(registry, argv, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("invalid argv reached executable lookup")
+
+    monkeypatch.setattr("tools.code.shutil.which", unexpected)
+    with pytest.raises(ToolError, match="single-line"):
+        await registry.invoke("run_command", {"argv": argv})
 
 
 async def test_run_command_rejects_disallowed_executable(registry: ToolRegistry) -> None:

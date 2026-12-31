@@ -34,6 +34,15 @@ async def test_invoke_runs_async_tool() -> None:
     assert await reg.invoke("t", {"value": 4}) == 5
 
 
+async def test_invoke_awaits_async_callable_instances() -> None:
+    class AsyncCall:
+        async def __call__(self, args: _Args) -> int:
+            return args.value + 1
+
+    reg = _registry_with(AsyncCall())
+    assert await reg.invoke("t", {"value": 1}) == 2
+
+
 async def test_invoke_wraps_validation_error_as_tool_error() -> None:
     def run(args: _Args) -> int:
         return args.value
@@ -123,6 +132,16 @@ async def test_invoke_passes_through_tool_error_from_tool() -> None:
         await reg.invoke("t", {"value": 1})
 
 
+async def test_inner_timeout_does_not_claim_the_invocation_deadline_expired():
+    async def tool(_args):
+        raise TimeoutError("private marker")
+
+    reg = _registry_with(tool)
+    with pytest.raises(ToolError, match="before its deadline") as error:
+        await reg.invoke("t", {"value": 1}, timeout=1)
+    assert "private marker" not in str(error.value)
+
+
 async def test_invoke_times_out_slow_async_tool() -> None:
     async def slow(args: _Args) -> int:
         await asyncio.sleep(1.0)
@@ -131,3 +150,12 @@ async def test_invoke_times_out_slow_async_tool() -> None:
     reg = _registry_with(slow)
     with pytest.raises(ToolError, match="timed out"):
         await reg.invoke("t", {"value": 1}, timeout=0.05)
+
+
+@pytest.mark.parametrize("deadline_seconds", [-1, 0, True, float("nan"), float("inf")])
+async def test_invalid_tool_deadline_does_not_dispatch(deadline_seconds):
+    async def unexpected(_args):
+        pytest.fail("invalid deadline dispatched a tool")
+
+    with pytest.raises(ToolError, match="finite and positive"):
+        await _registry_with(unexpected).invoke("t", {"value": 1}, timeout=deadline_seconds)

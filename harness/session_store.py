@@ -252,17 +252,21 @@ class SessionStore:
         return record
 
     def finish_file_revert(self, record: FileRevertRecord, outcome: FileRevertOutcome) -> None:
-        saved = self.get_file_revert(record.revert_id)
-        if saved is None or saved.status != "pending" or saved.request != record.request:
-            raise ValueError("Revert must be pending before recording its outcome.")
-        record.status = outcome.status
-        record.reason = outcome.reason
-        record.finished_at = datetime.now(UTC)
         with self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            saved = self.get_file_revert(record.revert_id)
+            if saved is None or saved.status != "pending" or saved.request != record.request:
+                raise ValueError("Revert must be pending before recording its outcome.")
+            saved.status = outcome.status
+            saved.reason = outcome.reason
+            saved.finished_at = datetime.now(UTC)
             self._conn.execute(
                 "UPDATE file_reverts SET record=? WHERE revert_id=?",
-                (record.model_dump_json(), record.revert_id),
+                (saved.model_dump_json(), saved.revert_id),
             )
+        record.status = saved.status
+        record.reason = saved.reason
+        record.finished_at = saved.finished_at
 
     def recover_file_reverts(self) -> None:
         rows = self._conn.execute("SELECT record FROM file_reverts").fetchall()
@@ -540,7 +544,12 @@ class SessionStore:
         row = self._conn.execute(
             "SELECT record FROM tool_progress WHERE run_id = ?", (run_id,)
         ).fetchone()
-        return ToolProgress.model_validate_json(row[0]) if row else ToolProgress(run_id=run_id)
+        if row is None:
+            return ToolProgress(run_id=run_id)
+        progress = ToolProgress.model_validate_json(row[0])
+        if progress.run_id != run_id:
+            raise ValueError("Saved tool progress does not match its run")
+        return progress
 
     def record_budget_observation(self, run_id: str, event: BudgetObservation) -> None:
         """Commit before onward work; never append evidence to legacy/terminal runs."""
@@ -591,7 +600,10 @@ class SessionStore:
             raise ValueError("Response run identity does not match")
         payload = None
         if session is not None:
-            if session.session_id != record.request.session_id:
+            if (
+                session.session_id != record.request.session_id
+                or session.user_id != record.request.user_id
+            ):
                 raise ValueError("Session run identity does not match")
             payload = self._archive_payload(
                 session,
