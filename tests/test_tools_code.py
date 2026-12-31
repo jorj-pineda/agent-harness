@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -360,8 +361,6 @@ async def test_replace_text_keeps_legitimate_literal_newlines(
 async def test_replace_schema_examples_survive_wire_json_and_execute_exactly(
     tmp_path: Path,
 ) -> None:
-    import json
-
     reg = ToolRegistry()
     register_code_tools(reg, workspace=Workspace(root=tmp_path))
     spec = next(s for s in reg.as_tool_specs() if s.name == "replace_text")
@@ -993,3 +992,53 @@ async def test_exact_edit_rejects_permission_change_during_preparation(tmp_path,
     assert path.read_bytes() == b"original"
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize(
+    ("argv", "suggested"),
+    [
+        (["python3", "test_a.py"], ["python3", "-m", "pytest", "test_a.py"]),
+        (["python", "./tests/b_test.py", "-v"], ["python", "-m", "pytest", "tests/b_test.py"]),
+        (["python3", "-m", "unittest", "test_a.py"], ["python3", "-m", "pytest", "test_a.py"]),
+        (["python3", "-m", "unittest"], ["python3", "-m", "pytest"]),
+        (["python3", "app.py"], ["python3", "-m", "pytest"]),
+        (["python3", "test_missing.py"], ["python3", "-m", "pytest"]),
+        (["python3", "../test_outside.py"], ["python3", "-m", "pytest"]),
+        (["python3", "-c", "print(1)"], ["python3", "-m", "pytest"]),
+        (["python3", "-c", "import a\nprint(a)"], ["python3", "-m", "pytest"]),
+        (["python3", "-c", "x = 1\n# test_a.py"], ["python3", "-m", "pytest"]),
+        (["python3"], ["python3", "-m", "pytest"]),
+    ],
+)
+async def test_blocked_python_command_names_a_pytest_command_that_runs(
+    tmp_path: Path, argv: list[str], suggested: list[str]
+) -> None:
+    root = tmp_path / "repo"
+    (root / "tests").mkdir(parents=True)
+    marker = root / "ran"
+    test_source = "def test_ok():\n    pass\n"
+    (root / "test_a.py").write_text(test_source, encoding="utf-8")
+    (root / "tests" / "b_test.py").write_text(test_source, encoding="utf-8")
+    (root / "app.py").write_text(f"open({str(marker)!r}, 'w')\n", encoding="utf-8")
+    (tmp_path / "test_outside.py").write_text(test_source, encoding="utf-8")
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=root))
+
+    with pytest.raises(ToolError, match=f"{argv[0]} is only allowed as") as error:
+        await reg.invoke("run_command", {"argv": argv})
+    message = str(error.value)
+    assert "No command ran" in message
+    assert not marker.exists()
+    command = json.loads(message[message.index("{") :])
+    assert command == {"argv": suggested}
+    assert (await reg.invoke("run_command", command))["success"] is True
+
+
+@pytest.mark.parametrize("token", ["", "a\nb", "a\x00b"])
+async def test_run_command_still_rejects_malformed_pytest_tokens(
+    tmp_path: Path, token: str
+) -> None:
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    with pytest.raises(ToolError, match="non-empty single-line strings"):
+        await reg.invoke("run_command", {"argv": ["python3", "-m", "pytest", token]})
