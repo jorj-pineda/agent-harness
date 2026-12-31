@@ -71,6 +71,8 @@ def inspect_transcript(
             issue(index, "misplaced_system_message")
         if message.role != "assistant" and message.tool_calls:
             issue(index, "tool_calls_on_non_assistant")
+        if message.role != "assistant" and message.continuation is not None:
+            issue(index, "continuation_on_non_assistant")
         if message.role != "tool" and (
             message.tool_call_id is not None or message.tool_name is not None
         ):
