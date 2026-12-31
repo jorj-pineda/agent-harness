@@ -155,8 +155,9 @@ def _response_from_anthropic(
         if isinstance(block, TextBlock):
             text_parts.append(block.text)
         elif isinstance(block, ToolUseBlock):
-            arguments = dict(block.input) if isinstance(block.input, dict) else {}
-            tool_calls.append(ToolCall(id=block.id, name=block.name, arguments=arguments))
+            tool_calls.append(
+                ToolCall.from_model(id=block.id, name=block.name, arguments=block.input)
+            )
 
     finish: FinishReason = _STOP_REASON_MAP.get(message.stop_reason or "", "error")
 

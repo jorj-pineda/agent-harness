@@ -195,10 +195,10 @@ def _response_from_ollama(
     message = payload.get("message", {}) or {}
     raw_tool_calls = message.get("tool_calls") or []
     tool_calls = [
-        ToolCall(
+        ToolCall.from_model(
             id=f"call_{uuid.uuid4().hex[:12]}",
             name=tc["function"]["name"],
-            arguments=tc["function"].get("arguments", {}) or {},
+            arguments=tc["function"].get("arguments"),
         )
         for tc in raw_tool_calls
     ]
