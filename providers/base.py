@@ -8,6 +8,7 @@ are normalized here at the boundary.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, Literal, Protocol, Self, runtime_checkable
@@ -25,6 +26,9 @@ from pydantic import (
 Role = Literal["system", "user", "assistant", "tool"]
 FinishReason = Literal["stop", "tool_use", "length", "content_filter", "error"]
 
+
+# What the SDKs raise for a JSON body they cannot decode, before returning any reply.
+UNDECODABLE_BODY = (json.JSONDecodeError, UnicodeDecodeError)
 
 INVALID_TOOL_ARGUMENTS = (
     "Tool not executed: its arguments were not one valid JSON object. "
@@ -245,19 +249,27 @@ class ProviderError(Exception):
 
 
 @contextmanager
-def reading_reply(provider: str, latency_ms: float) -> Iterator[None]:
+def reading_reply(
+    provider: str,
+    started: float,
+    errors: tuple[type[Exception], ...] = (AttributeError, LookupError, TypeError, ValueError),
+) -> Iterator[None]:
     """Turn a reply of the wrong shape into a provider failure.
+
+    `started` is the `time.perf_counter()` value from before the request.
 
     Servers can answer 200 with anything, and the SDKs do not validate it. Validation errors
     quote the reply, so only the error type is kept.
     """
     try:
         yield
-    except (AttributeError, LookupError, TypeError, ValueError) as exc:
+    except errors as exc:
         raise ProviderError(
             f"{provider} sent a reply the harness could not read ({type(exc).__name__})",
             failure=ProviderFailure(
-                call_observation=ProviderCallObservation(duration_ms=latency_ms)
+                call_observation=ProviderCallObservation(
+                    duration_ms=(time.perf_counter() - started) * 1000
+                )
             ),
         ) from None
 
