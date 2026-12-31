@@ -92,7 +92,7 @@ class AnthropicProvider:
         except APIError as exc:
             raise ProviderError(f"Anthropic chat request failed: {exc}") from exc
         latency_ms = (time.perf_counter() - start) * 1000
-        with reading_reply("Anthropic", start):
+        with reading_reply("Anthropic", latency_ms):
             return _response_from_anthropic(
                 reply.parse(), fallback_model=self._model, latency_ms=latency_ms
             )

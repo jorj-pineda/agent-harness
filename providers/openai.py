@@ -134,7 +134,7 @@ class OpenAIProvider:
         except APIError as exc:
             raise ProviderError(f"OpenAI chat request failed: {exc}") from exc
         latency_ms = (time.perf_counter() - start) * 1000
-        with reading_reply("OpenAI", start):
+        with reading_reply("OpenAI", latency_ms):
             return _response_from_openai(
                 reply.parse(),
                 fallback_model=self._model,

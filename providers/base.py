@@ -8,7 +8,6 @@ are normalized here at the boundary.
 from __future__ import annotations
 
 import json
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, Literal, Protocol, Self, runtime_checkable
@@ -246,10 +245,8 @@ class ProviderError(Exception):
 
 
 @contextmanager
-def reading_reply(provider: str, started: float) -> Iterator[None]:
+def reading_reply(provider: str, latency_ms: float) -> Iterator[None]:
     """Turn a reply of the wrong shape into a provider failure.
-
-    `started` is the `time.perf_counter()` value from before the request.
 
     Servers can answer 200 with anything, and the SDKs do not validate it. Validation errors
     quote the reply, so only the error type is kept. Do not wrap the request itself: building
@@ -261,9 +258,7 @@ def reading_reply(provider: str, started: float) -> Iterator[None]:
         raise ProviderError(
             f"{provider} sent a reply the harness could not read ({type(exc).__name__})",
             failure=ProviderFailure(
-                call_observation=ProviderCallObservation(
-                    duration_ms=(time.perf_counter() - started) * 1000
-                )
+                call_observation=ProviderCallObservation(duration_ms=latency_ms)
             ),
         ) from None
 
