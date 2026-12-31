@@ -74,6 +74,7 @@ The stub picks its script from a phrase in your message:
 | `fix divide` | `read_file`, `replace_text`, `run_command` with pytest, then an answer |
 | `misquote divide` | `read_file`, a `replace_text` with lost indentation that fails, a corrected `replace_text` copied from the error, `run_command` with pytest, then an answer |
 | `escape divide` | `read_file`, a `replace_text` whose `new_text` has a literal backslash-n and fails, a `replace_text` corrected from the error, `run_command` with pytest, then an answer |
+| `blocked check` | `read_file`, `replace_text`, a blocked `python3 test_calc.py`, the pytest command copied from the error, then an answer |
 | `explain divide` | `read_file`, then an answer |
 | `force edit` | `write_file` over `calc.py`, then an answer |
 | `remember check` | `remember_fact`, then an answer |
