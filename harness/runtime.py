@@ -92,6 +92,7 @@ def build_registry(
             command_env=command_env,
             inherit_environment=inherit_environment,
             read_file_default_lines=read_file_default_lines,
+            project_check_argv=project_check_argv,
         )
         if selected_check is not None:
             command = next(tool for tool in code_tools if tool.name == "run_command")

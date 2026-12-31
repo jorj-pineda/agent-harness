@@ -104,6 +104,17 @@ def escape_divide(results: list[str]) -> dict[str, Any] | str:
     return f"Stub finished: pytest exited {json.loads(results[3])['exit_code']}."
 
 
+def blocked_check(results: list[str]) -> dict[str, Any] | str:
+    if len(results) < 2:
+        return fix_divide(results)
+    if len(results) == 2:
+        return call("run_command", argv=["python3", "test_calc.py"])
+    if len(results) == 3:
+        error = json.loads(results[2])
+        return call("run_command", **json.loads(error[error.index("{") :]))
+    return f"Stub finished: pytest exited {json.loads(results[3])['exit_code']}."
+
+
 def explain_divide(results: list[str]) -> dict[str, Any] | str:
     if not results:
         return call("read_file", path="calc.py")
@@ -130,6 +141,7 @@ SCRIPTS = {
     "fix divide": fix_divide,
     "misquote divide": misquote_divide,
     "escape divide": escape_divide,
+    "blocked check": blocked_check,
     "explain divide": explain_divide,
     "force edit": force_edit,
     "remember check": remember_check,
@@ -166,6 +178,9 @@ def serve_model(port: int, log: Path) -> None:
             try:
                 reply = script_reply(request["messages"])
             except (LookupError, TypeError, ValueError) as exc:
+                failure = {"error": repr(exc), "last_message": request["messages"][-1]}
+                with log.open("a") as stream:
+                    stream.write(json.dumps(failure) + "\n")
                 self.send(400, {"error": {"message": f"verify stub: {exc!r}"}})
                 return
             entry = {"path": self.path, "tools_offered": tools, "reply": reply}

@@ -74,6 +74,7 @@ The stub picks its script from a phrase in your message:
 | `fix divide` | `read_file`, `replace_text`, `run_command` with pytest, then an answer |
 | `misquote divide` | `read_file`, a `replace_text` with lost indentation that fails, a corrected `replace_text` copied from the error, `run_command` with pytest, then an answer |
 | `escape divide` | `read_file`, a `replace_text` whose `new_text` has a literal backslash-n and fails, a `replace_text` corrected from the error, `run_command` with pytest, then an answer |
+| `blocked check` | `read_file`, `replace_text`, a blocked `python3 test_calc.py`, the pytest command copied from the error, then an answer |
 | `explain divide` | `read_file`, then an answer |
 | `force edit` | `write_file` over `calc.py`, then an answer |
 | `remember check` | `remember_fact`, then an answer |
@@ -87,7 +88,7 @@ Everything lands in `/tmp/agent-harness-verify/<run>/evidence/`:
 
 - `browser.log` lists each browser action and its result.
 - `commands.log` holds each `cli` and `exec` command with stdin, stdout, stderr, and exit code.
-- `model-requests.jsonl` lists the tools the app offered on each model request, and the scripted reply.
+- `model-requests.jsonl` lists the tools the app offered on each model request, and the scripted reply. A request that no script handles is logged with its last message.
 - `*.png` and `*.aria.txt` come from `browser shot`.
 - `server-process.log`, `model-process.log`, and `browser-process.log` hold process output.
 

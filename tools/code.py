@@ -12,6 +12,7 @@ import difflib
 import hashlib
 import io
 import itertools
+import json
 import logging
 import os
 import re
@@ -251,6 +252,7 @@ def build_code_tools(
     command_env: Mapping[str, str] | None = None,
     inherit_environment: bool = True,
     read_file_default_lines: int = 0,
+    project_check_argv: list[str] | None = None,
 ) -> list[Tool]:
     """Build workspace tools; opt-in replacement requires a stable explicit PATH."""
     if not inherit_environment:
@@ -547,7 +549,7 @@ def build_code_tools(
     async def run_command(args: RunCommandInput) -> dict[str, Any]:
         log.info("code_tool=run_command argv=%s", args.argv)
         argv = [str(token) for token in args.argv]
-        _validate_command_argv(argv)
+        _validate_command_argv(argv, workspace, project_check_argv)
         if argv[0] == "npm":
             prefix = npm_test_prefix(argv)
             if prefix is None:
@@ -895,9 +897,14 @@ def _whitespace_only_match(text: str, old_text: str) -> tuple[int, int] | None:
     return start, end
 
 
-def _validate_command_argv(argv: list[str]) -> None:
+def _validate_command_argv(
+    argv: list[str], workspace: Workspace, project_check_argv: list[str] | None = None
+) -> None:
     if not argv:
         raise ToolError("argv must not be empty")
+    # Check this before token shape, so multi-line inline code also learns what to run.
+    if argv[0] in {"python", "python3"} and argv[1:3] != ["-m", "pytest"]:
+        raise ToolError(_blocked_python_error(argv, workspace, project_check_argv))
     for token in argv:
         if not token or "\n" in token or "\r" in token or "\x00" in token:
             raise ToolError("argv tokens must be non-empty single-line strings")
@@ -916,13 +923,42 @@ def _validate_command_argv(argv: list[str]) -> None:
 
     if root == "npm" and npm_test_prefix(argv) is None:
         raise ToolError("npm is only allowed as npm [--prefix DIR] run test:run [-- ARGS]")
-    if root == "git":
-        if len(argv) < 2 or argv[1] not in ALLOWED_GIT_SUBCOMMANDS:
-            raise ToolError("git subcommand not allowlisted (diff, status, show)")
-    elif root in {"python", "python3"} and (
-        len(argv) < 3 or argv[1] != "-m" or argv[2] != "pytest"
-    ):
-        raise ToolError(f"{root} is only allowed as: {root} -m pytest ...")
+    if root == "git" and (len(argv) < 2 or argv[1] not in ALLOWED_GIT_SUBCOMMANDS):
+        raise ToolError("git subcommand not allowlisted (diff, status, show)")
+
+
+def _blocked_python_error(
+    argv: list[str], workspace: Workspace, project_check_argv: list[str] | None
+) -> str:
+    root = argv[0]
+    # Only the configured check counts as verification, so never suggest another command.
+    suggested = project_check_argv
+    if suggested is None:
+        tests = [] if "-c" in argv else _existing_test_files(argv[1:], workspace)
+        suggested = [root, "-m", "pytest", *tests]
+    command = json.dumps({"argv": suggested})
+    return (
+        f"{root} is only allowed as: {root} -m pytest. Scripts and inline code (-c) are "
+        f"blocked. No command ran. To run the tests, call run_command with exactly: {command}"
+    )
+
+
+def _existing_test_files(tokens: list[str], workspace: Workspace) -> list[str]:
+    files: list[str] = []
+    for token in tokens:
+        name = token.rsplit("/", 1)[-1]
+        if not name.endswith(".py") or not (name.startswith("test_") or name.endswith("_test.py")):
+            continue
+        try:
+            target = workspace.resolve(token, must_exist=True)
+            relative = workspace.relative_str(target)
+            # pytest treats a leading "@" as an argument file and "-" as an option.
+            if target.is_file() and re.fullmatch(r"[\w.][\w./-]*", relative):
+                files.append(relative)
+        except (WorkspaceError, OSError, ValueError, RuntimeError):
+            # Python 3.11 and 3.12 raise RuntimeError for a symlink loop.
+            continue
+    return files
 
 
 def _truncate_output(text: str) -> str:
