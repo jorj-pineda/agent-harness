@@ -685,3 +685,18 @@ async def test_length_terminated_tool_call_cannot_mutate_user_files(tmp_path):
     assert observation.finish_reason == "length"
     assert len(observation.tool_calls) == 1
     assert observation.usage.completion_tokens == 2
+
+
+@pytest.mark.parametrize("body", [b"private-marker", b"[]", b"{}", b'{"message": "wrong"}'])
+async def test_invalid_ollama_chat_envelope_is_a_provider_failure(body):
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, content=body))
+    provider = OllamaProvider(
+        host="http://fake", model="fixture", embed_model="fixture", transport=transport
+    )
+    try:
+        with pytest.raises(ProviderError, match="invalid message envelope") as error:
+            await provider.chat([ChatMessage(role="user", content="hi")])
+        assert "private-marker" not in str(error.value)
+        assert error.value.failure.call_observation is not None
+    finally:
+        await provider.aclose()
