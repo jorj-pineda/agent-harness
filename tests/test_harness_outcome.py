@@ -151,6 +151,20 @@ PASSES_WITHOUT_CHECKING = [
     "pytest @args.txt",
     "mypy @args.txt",
     "ruff check @args.txt",
+    "mypy --shadow-file bad.py empty.py bad.py",
+    "mypy --shadow-f bad.py empty.py bad.py",
+    "ruff check --ignore ALL .",
+    "ruff check --ignore=ALL .",
+    "ruff check --ignore E501,ALL .",
+    "ruff check --extend-ignore ALL .",
+    "ruff check --extend-ignore=E501,ALL .",
+    "pytest -o addopts=--co",
+    "pytest -oaddopts=--co",
+    "pytest -qo addopts=--collect-only",
+    "pytest -qoaddopts=--setup-only",
+    "pytest --override-ini addopts=--co",
+    "pytest --override-ini=addopts=--setupplan",
+    "python -m pytest -o addopts=--co",
 ]
 
 
@@ -170,12 +184,36 @@ def test_options_that_pass_without_checking_do_not_count(command):
 
 
 @pytest.mark.parametrize(
+    "argv",
+    [
+        ["pytest", "-o", "addopts=--collect-only -q"],
+        ["pytest", "--override-ini", "addopts=-q --cache-show"],
+        ["pytest", "-o", "addopts=-q -o addopts=--co"],
+        ["pytest", "-o", "addopts='unterminated"],
+    ],
+)
+def test_pytest_addopts_override_with_non_checking_flags_does_not_count(argv):
+    from pydantic import ValidationError
+
+    from harness.config import Settings
+
+    call = ToolCallRecord(
+        name="run_command", arguments={"argv": argv}, result={"exit_code": 0, "success": True}
+    )
+    assert verification_status([call]) == "not_run"
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, project_check_argv=argv)
+
+
+@pytest.mark.parametrize(
     "command",
     [
         "ruff check --fix .",
         "ruff check -nq --select E .",
         "ruff check -ofile.txt .",
         "ruff check --exit-non-zero-on-fix .",
+        "ruff check --ignore E501 .",
+        "ruff check --extend-ignore E501,W503 .",
         "pytest -xvs tests/test_a.py",
         "pytest -kVersion",
         "pytest -k hex",
@@ -185,6 +223,9 @@ def test_options_that_pass_without_checking_do_not_count(command):
         "pytest -Werror::DeprecationWarning:the",
         "pytest -cother.ini",
         "pytest --cache-clear --setup-show",
+        "pytest -o log_cli=true",
+        "pytest -o addopts=-q",
+        "pytest --override-ini=addopts=",
         "python3 -m pytest -mhardware",
         "mypy --strict -v .",
         "mypy -pharness",
