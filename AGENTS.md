@@ -12,10 +12,9 @@ current direction, implementation sequence, milestone acceptance criteria, and
 deferred work. Start with its **First implementation sequence** and keep progress
 accurate. Complete the requested slice; do not silently expand into all milestones.
 
-`NEXT_STEPS.md`, `CODING_AGENT_PIVOT.md`, `COMPOSER_SUPER_PROMPT.md`, and portfolio
-sections in `CLAUDE.md` describe previous goals. Use them for historical context;
-this file and the roadmap govern new work when that context conflicts with the
-lower-tier-model direction. Explicit user instructions take precedence.
+Some older documents and code comments describe previous goals, such as the support
+assistant and portfolio work. This file and the roadmap govern new work when they
+conflict with the lower-tier-model direction. Explicit user instructions take precedence.
 
 ## Architecture
 
