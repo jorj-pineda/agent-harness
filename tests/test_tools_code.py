@@ -1068,5 +1068,5 @@ async def test_write_file_cannot_plant_a_git_hook_with_another_letter_case(tmp_p
     register_code_tools(reg, workspace=Workspace(root=tmp_path))
     with pytest.raises(ToolError, match="Path is ignored"):
         await reg.invoke("write_file", {"path": ".GIT/hooks/pre-commit", "content": "exit 0"})
-    assert list(hooks.iterdir()) == []
-    assert [child.name for child in tmp_path.iterdir()] == [".git"]
+    assert os.listdir(hooks) == []
+    assert os.listdir(tmp_path) == [".git"]
