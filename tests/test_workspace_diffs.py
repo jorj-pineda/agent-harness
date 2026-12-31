@@ -132,3 +132,14 @@ def test_snapshot_does_not_open_symlink_swapped_in_before_read(
     assert hashes["file"].startswith("unreadable:")
     assert text.omitted["file"] == "File content could not be read safely"
     assert "private value" not in repr(text)
+
+
+def test_review_diff_keeps_unicode_separators_and_lone_cr_inside_lf_lines(tmp_path):
+    target = tmp_path / "source.txt"
+    target.write_bytes("prefix\rold\u2028text\n".encode())
+    before, old = capture(tmp_path)
+    target.write_bytes("prefix\rnew\u2028text\n".encode())
+    after, new = capture(tmp_path)
+    [diff] = review_diffs(compare(before, after), old, new, max_bytes=1000)
+    assert "@@ -1 +1 @@\n-prefix\rold\u2028text\n+prefix\rnew\u2028text\n" in diff.diff
+    assert "No newline at end of file" not in diff.diff
