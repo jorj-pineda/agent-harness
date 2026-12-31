@@ -252,6 +252,7 @@ def build_code_tools(
     command_env: Mapping[str, str] | None = None,
     inherit_environment: bool = True,
     read_file_default_lines: int = 0,
+    project_check_argv: list[str] | None = None,
 ) -> list[Tool]:
     """Build workspace tools; opt-in replacement requires a stable explicit PATH."""
     if not inherit_environment:
@@ -548,7 +549,7 @@ def build_code_tools(
     async def run_command(args: RunCommandInput) -> dict[str, Any]:
         log.info("code_tool=run_command argv=%s", args.argv)
         argv = [str(token) for token in args.argv]
-        _validate_command_argv(argv, workspace)
+        _validate_command_argv(argv, workspace, project_check_argv)
         if argv[0] == "npm":
             prefix = npm_test_prefix(argv)
             if prefix is None:
@@ -896,12 +897,14 @@ def _whitespace_only_match(text: str, old_text: str) -> tuple[int, int] | None:
     return start, end
 
 
-def _validate_command_argv(argv: list[str], workspace: Workspace) -> None:
+def _validate_command_argv(
+    argv: list[str], workspace: Workspace, project_check_argv: list[str] | None = None
+) -> None:
     if not argv:
         raise ToolError("argv must not be empty")
     # Check this before token shape, so multi-line inline code also learns what to run.
     if argv[0] in {"python", "python3"} and argv[1:3] != ["-m", "pytest"]:
-        raise ToolError(_blocked_python_error(argv, workspace))
+        raise ToolError(_blocked_python_error(argv, workspace, project_check_argv))
     for token in argv:
         if not token or "\n" in token or "\r" in token or "\x00" in token:
             raise ToolError("argv tokens must be non-empty single-line strings")
@@ -924,10 +927,16 @@ def _validate_command_argv(argv: list[str], workspace: Workspace) -> None:
         raise ToolError("git subcommand not allowlisted (diff, status, show)")
 
 
-def _blocked_python_error(argv: list[str], workspace: Workspace) -> str:
+def _blocked_python_error(
+    argv: list[str], workspace: Workspace, project_check_argv: list[str] | None
+) -> str:
     root = argv[0]
-    tests = [] if "-c" in argv else _existing_test_files(argv[1:], workspace)
-    command = json.dumps({"argv": [root, "-m", "pytest", *tests]})
+    # Only the configured check counts as verification, so never suggest another command.
+    suggested = project_check_argv
+    if suggested is None:
+        tests = [] if "-c" in argv else _existing_test_files(argv[1:], workspace)
+        suggested = [root, "-m", "pytest", *tests]
+    command = json.dumps({"argv": suggested})
     return (
         f"{root} is only allowed as: {root} -m pytest. Scripts and inline code (-c) are "
         f"blocked. No command ran. To run the tests, call run_command with exactly: {command}"
