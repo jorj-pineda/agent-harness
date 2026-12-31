@@ -30,6 +30,17 @@ async def test_capture_is_bounded_and_drains_output(tmp_path: Path) -> None:
     assert result.stderr.startswith("e" * 100)
 
 
+async def test_clipped_output_does_not_invent_a_utf8_replacement_character(tmp_path):
+    result = await run_process(
+        [sys.executable, "-c", "import sys; sys.stdout.buffer.write('AéB'.encode())"],
+        cwd=tmp_path,
+        timeout_seconds=5,
+        output_limit=2,
+    )
+    assert result.stdout_truncated is True
+    assert result.stdout == "A\n...(truncated)"
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="process group termination is POSIX-only")
 @pytest.mark.parametrize("cancel", [False, True])
 async def test_timeout_or_cancellation_kills_child_processes(
