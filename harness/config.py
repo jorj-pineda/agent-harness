@@ -211,6 +211,13 @@ class Settings(BaseSettings):
     max_identical_tool_calls: int = Field(default=2, ge=0, le=10)
     max_completion_retries: int = Field(default=1, ge=0, le=3)
     request_timeout_seconds: int = Field(default=60, ge=1, le=600)
+    report_after_verified_edit: bool = Field(
+        default=False,
+        description=(
+            "At the iteration limit, allow one tool-free reply after a successful edit "
+            "whose configured check passed; otherwise keep the iteration-limit stop."
+        ),
+    )
     project_check_argv: list[str] | None = Field(
         default=None,
         description="Exact allowlisted command that must pass after the latest edit.",

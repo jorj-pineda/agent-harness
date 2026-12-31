@@ -789,6 +789,7 @@ async def run_task(
                 "min_request_output_tokens": settings.min_request_output_tokens,
                 "max_identical_tool_calls": settings.max_identical_tool_calls,
                 "max_completion_retries": settings.max_completion_retries,
+                "report_after_verified_edit": settings.report_after_verified_edit,
                 "project_check_argv": settings.project_check_argv,
                 "request_timeout_seconds": settings.request_timeout_seconds,
                 "require_verification_before_finish": settings.require_verification_before_finish,

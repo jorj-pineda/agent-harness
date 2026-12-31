@@ -45,6 +45,8 @@ class CapturedRuntimeSettings(BaseModel):
     prompt_estimate_bytes_per_token: float = Field(default=3, ge=1, le=8, allow_inf_nan=False)
     max_identical_tool_calls: int
     max_completion_retries: int
+    # Older configured runtimes stopped at the iteration limit without a reporting call.
+    report_after_verified_edit: bool = False
     request_timeout_seconds: int
     require_verification_before_finish: bool
     require_plan_before_edit: bool

@@ -1207,3 +1207,223 @@ async def test_contradictory_check_cannot_finish_a_required_verification_turn():
     assert result.verification_status == "unavailable"
     assert result.check_attempts[0].exit_code == 1 and result.check_attempts[0].error
     assert result.verification_ran is False and result.completion_status == "incomplete"
+
+
+async def _failing_check(args: CommandInput) -> dict[str, bool]:
+    return {"success": False}
+
+
+def _edit_then_check_script(*report: ProviderResponse) -> FakeProvider:
+    return FakeProvider(
+        [
+            _response(
+                tool_calls=[ToolCall(id="edit", name="write_file", arguments={"path": "a.py"})],
+                finish_reason="tool_use",
+            ),
+            _response(
+                tool_calls=[
+                    ToolCall(id="check", name="run_command", arguments={"argv": ["pytest", "-q"]})
+                ],
+                finish_reason="tool_use",
+            ),
+            *report,
+        ]
+    )
+
+
+def _edit_registry(check=_fake_check) -> ToolRegistry:
+    return _registry(
+        Tool(name="write_file", description="edit", input_model=PathInput, fn=_fake_write),
+        Tool(name="run_command", description="check", input_model=CommandInput, fn=check),
+    )
+
+
+async def test_verified_edit_at_iteration_limit_gets_one_tool_free_report() -> None:
+    from harness.loop import FINAL_REPORT_REQUEST
+    from harness.trace import MessageTrace, RequestTrace
+
+    provider = _edit_then_check_script(_response(content="Fixed a.py; pytest -q passed."))
+    session = Session()
+    trace: list = []
+    response = await run_turn(
+        session=session,
+        user_input="Fix a.py",
+        provider=provider,
+        registry=_edit_registry(),
+        max_iterations=2,
+        required_check=["pytest", "-q"],
+        report_after_verified_edit=True,
+        trace=trace,
+    )
+    assert response.answer == "Fixed a.py; pytest -q passed."
+    assert response.completion_status == "completed"
+    assert response.verification_status == "passed"
+    assert len(provider.calls) == 3
+    report_messages, report_tools = provider.calls[2]
+    assert not report_tools
+    assert report_messages[-1] == ChatMessage(role="user", content=FINAL_REPORT_REQUEST)
+    assert [m.role for m in session.messages[-2:]] == ["user", "assistant"]
+    assert [call.name for call in response.tool_calls] == ["write_file", "run_command"]
+    assert any(isinstance(r, MessageTrace) and r.kind == "recovery" for r in trace)
+    assert [r.iteration for r in trace if isinstance(r, RequestTrace)] == [0, 1, 2]
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        _response(content=""),
+        _response(content="partial", finish_reason="length"),
+        _response(content="unfinished", finish_reason="tool_use"),
+        _response(
+            content="one more",
+            tool_calls=[ToolCall(id="again", name="write_file", arguments={"path": "b.py"})],
+            finish_reason="tool_use",
+        ),
+    ],
+)
+async def test_unusable_report_keeps_iteration_stop_and_runs_no_tool(
+    report: ProviderResponse,
+) -> None:
+    provider = _edit_then_check_script(report)
+    session = Session()
+    response = await run_turn(
+        session=session,
+        user_input="Fix a.py",
+        provider=provider,
+        registry=_edit_registry(),
+        max_iterations=2,
+        required_check=["pytest", "-q"],
+        report_after_verified_edit=True,
+    )
+    assert len(provider.calls) == 3
+    assert response.answer == MAX_ITERATIONS_STUB
+    assert response.completion_status == "budget_exhausted"
+    assert response.completion_reason == "Model iteration limit reached before completion."
+    assert [call.name for call in response.tool_calls] == ["write_file", "run_command"]
+    assert [m.role for m in session.messages] == ["user", "assistant", "tool", "assistant", "tool"]
+
+
+@pytest.mark.parametrize(
+    ("enabled", "required_check", "check", "first_tool"),
+    [
+        (False, ["pytest", "-q"], _fake_check, "write_file"),
+        (True, None, _fake_check, "write_file"),
+        (True, ["pytest", "-q"], _failing_check, "write_file"),
+        (True, ["pytest", "-q"], _fake_check, "run_command"),
+    ],
+    ids=["disabled", "no-configured-check", "failed-check", "no-edit"],
+)
+async def test_ineligible_iteration_limit_makes_no_report_call(
+    enabled, required_check, check, first_tool
+) -> None:
+    first_args = {"path": "a.py"} if first_tool == "write_file" else {"argv": ["pytest", "-q"]}
+    provider = _edit_then_check_script()
+    provider._queue[0] = _response(
+        tool_calls=[ToolCall(id="first", name=first_tool, arguments=first_args)],
+        finish_reason="tool_use",
+    )
+    response = await run_turn(
+        session=Session(),
+        user_input="Fix a.py",
+        provider=provider,
+        registry=_edit_registry(check),
+        max_iterations=2,
+        required_check=required_check,
+        report_after_verified_edit=enabled,
+    )
+    assert len(provider.calls) == 2
+    assert response.answer == MAX_ITERATIONS_STUB
+    assert response.completion_status == "budget_exhausted"
+
+
+async def test_report_is_skipped_when_wall_budget_is_spent() -> None:
+    async def slow_check(args: CommandInput) -> dict[str, bool]:
+        await asyncio.sleep(0.3)
+        return {"success": True}
+
+    provider = _edit_then_check_script()
+    session = Session()
+    response = await run_turn(
+        session=session,
+        user_input="Fix a.py",
+        provider=provider,
+        registry=_edit_registry(slow_check),
+        max_iterations=2,
+        required_check=["pytest", "-q"],
+        report_after_verified_edit=True,
+        max_turn_wall_seconds=0.2,
+    )
+    assert len(provider.calls) == 2
+    assert response.answer == MAX_ITERATIONS_STUB
+    assert session.messages[-1].role == "tool"
+
+
+async def test_cancellation_during_report_is_cancelled() -> None:
+    from harness.cancellation import TurnCancellation
+
+    signal = TurnCancellation()
+
+    class CancellingProvider(FakeProvider):
+        async def chat(self, messages, *, tools=None, temperature=0.0, max_tokens=None):
+            if self.calls and len(self.calls) == 2:
+                self.calls.append((list(messages), tools))
+                signal.request()
+                await asyncio.sleep(3600)
+            return await super().chat(
+                messages, tools=tools, temperature=temperature, max_tokens=max_tokens
+            )
+
+    provider = CancellingProvider(_edit_then_check_script()._queue)
+    response = await run_turn(
+        session=Session(),
+        user_input="Fix a.py",
+        provider=provider,
+        registry=_edit_registry(),
+        max_iterations=2,
+        required_check=["pytest", "-q"],
+        report_after_verified_edit=True,
+        cancellation=signal,
+    )
+    assert len(provider.calls) == 3
+    assert response.completion_status == "cancelled"
+
+
+async def test_report_cannot_follow_an_edit_after_the_passing_check() -> None:
+    provider = _edit_then_check_script(
+        _response(
+            tool_calls=[ToolCall(id="later", name="write_file", arguments={"path": "b.py"})],
+            finish_reason="tool_use",
+        )
+    )
+    response = await run_turn(
+        session=Session(),
+        user_input="Fix both files",
+        provider=provider,
+        registry=_edit_registry(),
+        max_iterations=3,
+        required_check=["pytest", "-q"],
+        report_after_verified_edit=True,
+    )
+    assert response.verification_status == "stale"
+    assert response.answer == MAX_ITERATIONS_STUB
+    assert len(provider.calls) == 3
+
+
+@pytest.mark.parametrize(("used", "status"), [(2, "completed"), (3, "budget_exhausted")])
+async def test_report_uses_remaining_output_budget(used: int, status: str) -> None:
+    provider = _edit_then_check_script(_response(content="Passed", completion_tokens=used))
+    for reply in provider._queue[:2]:
+        reply.usage.completion_tokens = 4
+    response = await run_turn(
+        session=Session(),
+        user_input="Fix a.py",
+        provider=provider,
+        registry=_edit_registry(),
+        max_iterations=2,
+        required_check=["pytest", "-q"],
+        max_completion_tokens_per_turn=10,
+        report_after_verified_edit=True,
+    )
+    assert provider.max_tokens_seen == [10, 6, 2]
+    assert response.token_usage.completion_tokens == 8 + used
+    assert response.completion_status == status

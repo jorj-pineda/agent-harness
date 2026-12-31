@@ -25,6 +25,10 @@ class ProcessResult:
     stderr_truncated: bool
 
 
+def command_executable(name: str) -> str:
+    return "python" if name == "python3" else name
+
+
 def command_environment(
     extra: Mapping[str, str] | None = None, *, inherit_environment: bool = True
 ) -> dict[str, str]:

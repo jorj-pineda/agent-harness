@@ -3,6 +3,7 @@
 Commands
 --------
 serve   Start the FastAPI server (uvicorn wrapper).
+doctor  Check a first-run setup without inference or writes.
 chat    Interactive REPL against a running server.
 """
 
@@ -45,47 +46,43 @@ def _resolve_workspace_arg(workspace: str | None) -> str | None:
     return str(path.resolve()) if not path.is_absolute() else workspace
 
 
-@app.command()
-def serve(
-    host: Annotated[str, typer.Option("--host", help="Bind host.")] = "127.0.0.1",
-    port: Annotated[int, typer.Option("--port", help="Bind port.")] = 8000,
-    reload: Annotated[
-        bool, typer.Option("--reload/--no-reload", help="Hot-reload on changes.")
-    ] = False,
-    provider: Annotated[
-        str | None,
-        typer.Option(
-            "--provider",
-            help="Default provider: ollama | anthropic | openai | openai_compatible.",
-        ),
-    ] = None,
-    model: Annotated[
-        str | None, typer.Option("--model", help="Model name for the selected provider.")
-    ] = None,
-    workspace: Annotated[
-        str | None,
-        typer.Option("--workspace", help="Default workspace directory (relative paths resolved)."),
-    ] = None,
-    check: Annotated[
-        str | None,
-        typer.Option(
-            "--check",
-            help="Verification command (e.g. 'pytest -q'), enabling verification before finish.",
-        ),
-    ] = None,
-    prompt_profile: Annotated[
-        str | None,
-        typer.Option("--prompt-profile", help="Coding prompt profile: legacy | compact | direct."),
-    ] = None,
-    toolset: Annotated[
-        str | None,
-        typer.Option(
-            "--toolset",
-            help="Coding toolset: full | whole_file | no_plan | no_plan_check | whole_file_check.",
-        ),
-    ] = None,
+ProviderOption = Annotated[
+    str | None,
+    typer.Option(
+        "--provider",
+        help="Default provider: ollama | anthropic | openai | openai_compatible.",
+    ),
+]
+ModelOption = Annotated[
+    str | None, typer.Option("--model", help="Model name for the selected provider.")
+]
+WorkspaceOption = Annotated[
+    str | None,
+    typer.Option("--workspace", help="Default workspace directory (relative paths resolved)."),
+]
+CheckOption = Annotated[
+    str | None,
+    typer.Option(
+        "--check",
+        help="Verification command (e.g. 'pytest -q'), enabling verification before finish.",
+    ),
+]
+
+
+def _parse_check(check: str) -> list[str]:
+    try:
+        argv = json.loads(check) if check.lstrip().startswith("[") else shlex.split(check)
+    except ValueError:
+        argv = None
+    if not isinstance(argv, list) or not argv or not all(isinstance(t, str) for t in argv):
+        typer.echo("Error: --check must be a non-empty command string or JSON array", err=True)
+        raise typer.Exit(code=2)
+    return argv
+
+
+def _apply_config_flags(
+    provider: str | None, model: str | None, workspace: str | None, check: str | None
 ) -> None:
-    """Start the FastAPI server (uvicorn wrapper)."""
     if provider is not None:
         os.environ["DEFAULT_PROVIDER"] = provider
     if model is not None:
@@ -100,12 +97,35 @@ def serve(
         assert resolved_workspace is not None
         os.environ["DEFAULT_WORKSPACE_ROOT"] = resolved_workspace
     if check is not None:
-        argv = json.loads(check) if check.lstrip().startswith("[") else shlex.split(check)
-        if not isinstance(argv, list) or not argv or not all(isinstance(t, str) for t in argv):
-            typer.echo("Error: --check must be a non-empty command string or JSON array", err=True)
-            raise typer.Exit(code=2)
-        os.environ["PROJECT_CHECK_ARGV"] = json.dumps(argv)
+        os.environ["PROJECT_CHECK_ARGV"] = json.dumps(_parse_check(check))
         os.environ["REQUIRE_VERIFICATION_BEFORE_FINISH"] = "true"
+
+
+@app.command()
+def serve(
+    host: Annotated[str, typer.Option("--host", help="Bind host.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port", help="Bind port.")] = 8000,
+    reload: Annotated[
+        bool, typer.Option("--reload/--no-reload", help="Hot-reload on changes.")
+    ] = False,
+    provider: ProviderOption = None,
+    model: ModelOption = None,
+    workspace: WorkspaceOption = None,
+    check: CheckOption = None,
+    prompt_profile: Annotated[
+        str | None,
+        typer.Option("--prompt-profile", help="Coding prompt profile: legacy | compact | direct."),
+    ] = None,
+    toolset: Annotated[
+        str | None,
+        typer.Option(
+            "--toolset",
+            help="Coding toolset: full | whole_file | no_plan | no_plan_check | whole_file_check.",
+        ),
+    ] = None,
+) -> None:
+    """Start the FastAPI server (uvicorn wrapper)."""
+    _apply_config_flags(provider, model, workspace, check)
     if prompt_profile is not None:
         os.environ["CODING_PROMPT_PROFILE"] = prompt_profile
     if toolset is not None:
@@ -116,6 +136,30 @@ def serve(
     # Open requests can await app-owned work. Bound HTTP draining so lifespan
     # shutdown can request cancellation and await its review/storage settlement.
     uvicorn.run("api.server:app", host=host, port=port, reload=reload, timeout_graceful_shutdown=5)
+
+
+@app.command()
+def doctor(
+    provider: ProviderOption = None,
+    model: ModelOption = None,
+    workspace: WorkspaceOption = None,
+    check: CheckOption = None,
+) -> None:
+    """Check a first-run setup with the same flags as serve; exits 1 on blockers.
+
+    Runs no inference, model pulls, project commands, or workspace writes.
+    """
+    from cli.doctor import run_doctor
+
+    _apply_config_flags(provider, model, workspace, check)
+    findings = run_doctor()
+    for finding in findings:
+        typer.echo(f"[{finding.status}] {finding.label}: {finding.message}")
+    blockers = sum(finding.status == "blocker" for finding in findings)
+    warnings = sum(finding.status == "warning" for finding in findings)
+    typer.echo(f"\nblockers={blockers} warnings={warnings}")
+    if blockers:
+        raise typer.Exit(code=1)
 
 
 def _cancellation_failure(exc: Exception) -> str:

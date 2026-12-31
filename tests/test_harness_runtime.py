@@ -806,3 +806,51 @@ def test_no_plan_refuses_required_planning_before_execution(monkeypatch):
     monkeypatch.setenv("CODING_TOOLSET", "no_plan")
     monkeypatch.setenv("REQUIRE_PLAN_BEFORE_EDIT", "false")
     assert Settings(_env_file=None).coding_toolset == "no_plan"
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_runtime_shares_opt_in_report_after_verified_edit(
+    tmp_path: Path, enabled: bool
+) -> None:
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    (workspace / "test_a.py").write_text("import a\n\ndef test_a():\n    assert a.x == 1\n")
+    settings = Settings(
+        _env_file=None,
+        max_tool_iterations=1,
+        project_check_argv=["pytest", "-q"],
+        report_after_verified_edit=enabled,
+    )
+    provider = ScriptedProvider()
+    provider.script(
+        make_response(
+            tool_calls=[
+                ToolCall(
+                    id="a", name="write_file", arguments={"path": "a.py", "content": "x = 1\n"}
+                ),
+                ToolCall(id="b", name="run_command", arguments={"argv": ["pytest", "-q"]}),
+            ]
+        ),
+        make_response(content="Wrote a.py; pytest -q passed."),
+    )
+    profiles: list = []
+    with FactStore(tmp_path / "memory.db") as store:
+        response = await run_configured_turn(
+            settings=settings,
+            session=Session(workspace_root=str(workspace)),
+            user_id="dev",
+            message="Define x",
+            provider=provider,
+            fact_store=store,
+            registry=build_registry(fact_store=store, user_id="dev", workspace_root=str(workspace)),
+            on_execution_profile=profiles.append,
+        )
+    assert profiles[0].settings.report_after_verified_edit is enabled
+    assert response.verification_status == "passed"
+    if enabled:
+        assert len(provider.calls) == 2
+        assert response.completion_status == "completed"
+        assert response.answer == "Wrote a.py; pytest -q passed."
+    else:
+        assert len(provider.calls) == 1
+        assert response.answer == MAX_ITERATIONS_STUB

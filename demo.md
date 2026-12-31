@@ -23,6 +23,13 @@ PROJECT_CHECK_ARGV='["python","-m","pytest","-q","test_calc.py"]' \
 uv run agent-harness serve
 ```
 
+For this tiny example with Gemma, try `uv run agent-harness serve --toolset whole_file`
+as the last line of the command above. Keep the preceding environment settings.
+In [two local attempts](evals/BASELINES.md#2026-12-19-local-preview-completion-experiment),
+the model wrote the file, verified it, and answered within eight calls. Review
+the entire diff because this mode rewrites the file. Larger files remain untested
+in this comparison.
+
 These are explicit example limits, not measured optimal settings. The default
 prompt remains `legacy`; `CODING_PROMPT_PROFILE=compact` is opt-in with limited
 paired observations. Prompt/context and total-token gates use estimates; reported
@@ -124,16 +131,16 @@ matching configuration and estimated fit do not grant continuation permission.
 These four review views also render terminal controls as literal escapes while
 preserving Unicode, line feeds and tabs. Raw `tool-progress --json` stays unchanged.
 Checkpoint/reversal controls and CLI commands are documented
-in [the technical reference](old_README.md). Never reset a dirty repository to recover a run.
+in [the archived technical reference](https://github.com/jorj-pineda/agent-harness/blob/467bf1e67c9feea1617121d335fd23552a0d9d8b/old_README.md). Never reset a dirty repository to recover a run.
 
 ## Keep evaluation evidence separate
 
 ```sh
 report_dir="$(mktemp -d /tmp/agent-harness-contracts.XXXXXX)"
 uv run python -m evals.run --providers ollama,anthropic,openai \
-  --report "$report_dir/coding.md"
+  --check --report "$report_dir/coding.md"
 uv run python -m evals.run --scenarios evals/scenarios_support.yaml \
-  --providers ollama,anthropic,openai --report "$report_dir/support.md"
+  --providers ollama,anthropic,openai --check --report "$report_dir/support.md"
 ```
 
 Those matrices use scripted responses/tools and validate mechanics. Adding
@@ -161,15 +168,30 @@ Cross-process coordination, untrusted-code isolation, full reconciliation, conte
 compaction, runtime model switching and broader held-out/project acceptance remain
 roadmap work. Named
 profiles can already be configured and selected at server startup; see the
-[profile configuration](old_README.md#named-startup-model-profiles).
+[archived profile configuration](https://github.com/jorj-pineda/agent-harness/blob/467bf1e67c9feea1617121d335fd23552a0d9d8b/old_README.md#named-startup-model-profiles).
 
 This walkthrough assumes a source checkout with development dependencies. Wheels
 now include the panel; [fresh installation observations](WHEEL_INSTALLATION.md)
 cover lock-constrained runtime installs outside the checkout on macOS/Python 3.11
 and 3.14. Project check dependencies still need separate installation. See the
-[release-readiness audit](RELEASE_READINESS.md) for the unmet release gates.
+[release checklist](RELEASE_CHECKLIST.md) for the unmet release gates.
 
 Legacy Docker/support smoke observations remain in [evals/LIVE.md](evals/LIVE.md).
 They are historical environment observations, not a recommendation to spend money
 or change your running containers. This walkthrough uses neither Docker nor support
 resource initialization.
+
+## Optional final report
+
+Set `REPORT_AFTER_VERIFIED_EDIT=true` in the server environment to try one
+additional text response when the tool iteration limit is reached. Set
+`PROJECT_CHECK_ARGV` or use `serve --check` to identify the required check.
+The default is off. This option can cost one more model request per eligible
+turn, including on hosted providers.
+
+The turn must have a successful file edit, a passing configured check after
+the latest edit, and no unresolved edit block. The request shares the existing
+time and token budgets. The server offers no tools and rejects tool calls in
+the reply. Empty, truncated or tool-requesting replies keep the iteration stop.
+A report can summarize the check but cannot establish independent correctness.
+See the [pilot log](evals/COMPLETION_TRIALS.md#reporting-only-pilot-2026-12-22).
