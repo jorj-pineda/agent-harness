@@ -296,6 +296,32 @@ async def test_replace_text_suggests_nothing_when_a_literal_newline_may_be_inten
     assert "new_text with real line breaks is" not in str(error.value)
 
 
+@pytest.mark.parametrize(
+    ("source", "old_text", "new_text"),
+    [
+        ("# Example: old\nx = 1\n", "old\nx = 1", "first\\nprint(42)\nx = 2\\ny = 3"),
+        ('s = """old"""\n', 'old"""', 'a\\nb"""\\nx = 1'),
+        ('s = rf"""old{(1)}"""\n', "old{(1)}", "first\\nsecond{(1\\n+2)}"),
+    ],
+)
+async def test_replace_text_suggestion_respects_the_text_around_the_edit(
+    tmp_path: Path, source: str, old_text: str, new_text: str
+) -> None:
+    target = tmp_path / "a.py"
+    try:
+        await _replace_in_new_file(target, source, old_text, new_text)
+    except ToolError as error:
+        assert "new_text with real line breaks is" not in str(error)
+
+
+@pytest.mark.parametrize("new_text", ["def f():\\n\\treturn 1", "x = 1\\r\\ny = 2"])
+async def test_replace_text_rejects_literal_newlines_beside_other_escapes(
+    tmp_path: Path, new_text: str
+) -> None:
+    with pytest.raises(ToolError, match="new_text contains the two characters"):
+        await _replace_in_new_file(tmp_path / "a.py", "pass\n", "pass", new_text)
+
+
 async def test_replace_text_suggests_a_correction_around_plain_strings(tmp_path: Path) -> None:
     with pytest.raises(ToolError) as error:
         await _replace_in_new_file(tmp_path / "a.py", "x = 1\n", "x = 1", "x = \"a b\"\\ny = 'b'")
