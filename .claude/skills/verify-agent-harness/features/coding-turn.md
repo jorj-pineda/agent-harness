@@ -42,7 +42,7 @@ To drive `turn-edit-recovery`, start from a fresh `up`:
 - **Capture the panel.** Run `$V browser shot edit-recovery`.
 - **Confirm the edit.** Run `$V exec -- grep -n '    return a / b' calc.py` and `$V exec -- python -m pytest -q`. Both exit 0.
 - **Check an escaped line break.** Repeat from a fresh `up` with `escape divide`. The rejected edit's error contains `new_text contains the two characters backslash and n`, and `calc.py` ends with `return quotient`.
-- **Check a blocked command.** Repeat from a fresh `up` with `blocked check`. The first `run_command` error names `["python3", "-m", "pytest", "test_calc.py"]`, and the second `run_command` exits 0.
+- **Check a blocked command.** Repeat from a fresh `up` with `blocked check`. The first `run_command` error names the configured check, `["python", "-m", "pytest", "-q"]`. The second `run_command` exits 0, and the panel shows `completion: completed`.
 
 ## Gotchas
 

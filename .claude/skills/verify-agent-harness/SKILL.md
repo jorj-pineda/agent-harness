@@ -88,7 +88,7 @@ Everything lands in `/tmp/agent-harness-verify/<run>/evidence/`:
 
 - `browser.log` lists each browser action and its result.
 - `commands.log` holds each `cli` and `exec` command with stdin, stdout, stderr, and exit code.
-- `model-requests.jsonl` lists the tools the app offered on each model request, and the scripted reply.
+- `model-requests.jsonl` lists the tools the app offered on each model request, and the scripted reply. A request that no script handles is logged with its last message.
 - `*.png` and `*.aria.txt` come from `browser shot`.
 - `server-process.log`, `model-process.log`, and `browser-process.log` hold process output.
 

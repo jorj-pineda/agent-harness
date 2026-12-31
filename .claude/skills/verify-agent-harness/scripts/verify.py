@@ -178,6 +178,9 @@ def serve_model(port: int, log: Path) -> None:
             try:
                 reply = script_reply(request["messages"])
             except (LookupError, TypeError, ValueError) as exc:
+                failure = {"error": repr(exc), "last_message": request["messages"][-1]}
+                with log.open("a") as stream:
+                    stream.write(json.dumps(failure) + "\n")
                 self.send(400, {"error": {"message": f"verify stub: {exc!r}"}})
                 return
             entry = {"path": self.path, "tools_offered": tools, "reply": reply}
