@@ -81,6 +81,17 @@ def _now_ms() -> float:
     return time.perf_counter() * 1000.0
 
 
+def _only_hidden_thinking(response: ProviderResponse) -> bool:
+    observed = response.call_observation
+    return (
+        response.finish_reason == "length"
+        and not response.content
+        and not response.tool_calls
+        and observed is not None
+        and bool(observed.thinking_chars)
+    )
+
+
 def _encode_tool_result(value: Any) -> str:
     """Serialize a tool result into the `content` string of a tool message.
 
@@ -408,6 +419,11 @@ async def run_turn(
             final_answer = response.content
             completion_status = "incomplete"
             completion_reason = incomplete_reasons[response.finish_reason]
+            if _only_hidden_thinking(response):
+                completion_reason = (
+                    "The model response was truncated: it held only hidden thinking, with no "
+                    "answer or tool call. Turn off model thinking or raise the output limit."
+                )
             break
 
         budget_stop = budget.after_response(
