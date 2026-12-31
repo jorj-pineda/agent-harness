@@ -144,6 +144,13 @@ PASSES_WITHOUT_CHECKING = [
     "mypy -c pass",
     "mypy -cpass",
     "mypy --command=pass",
+    "pytest --collectonly",
+    "pytest --setuponly",
+    "python -m pytest --setupplan",
+    "mypy --dump-graph .",
+    "pytest @args.txt",
+    "mypy @args.txt",
+    "ruff check @args.txt",
 ]
 
 
