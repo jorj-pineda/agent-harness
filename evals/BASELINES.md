@@ -43,7 +43,7 @@ replies by time.
 
 | Dropped call | Count | What was garbled |
 |---|---|---|
-| `run_command` with `python3 -c` | 29 | A doubled or missing quote marker around the code |
+| `run_command` with `python3 -c` | 29 | A doubled quote marker before the code, or a missing closing bracket |
 | `run_command` with `pytest` | 10 | Mixed quote styles in the argument list |
 | `emit_plan` | 7 | The list of steps was never closed |
 
