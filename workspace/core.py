@@ -65,5 +65,6 @@ class Workspace:
         return self._is_ignored(relative)
 
     def _is_ignored(self, relative: Path) -> bool:
-        parts = relative.parts
-        return any(part in self.ignore_globs for part in parts)
+        # macOS and Windows usually open .git for .GIT, so an exact comparison would let it through.
+        ignored = {name.casefold() for name in self.ignore_globs}
+        return any(part.casefold() in ignored for part in relative.parts)
