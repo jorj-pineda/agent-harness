@@ -6,6 +6,7 @@ structured results (repo-relative paths, line numbers) for downstream grounding.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import difflib
 import hashlib
@@ -50,6 +51,7 @@ MAX_GREP_FILE_BYTES = 2_000_000
 MAX_GREP_SCAN_BYTES = 16_000_000
 MAX_MISMATCH_EXCERPT_CHARS = 4_000
 MAX_REPORTED_MATCH_LINES = 10
+PYTHON_SUFFIXES = frozenset({".py", ".pyi"})
 
 ALLOWED_ROOT_COMMANDS = frozenset({"pytest", "ruff", "mypy", "git", "python", "python3", "npm"})
 ALLOWED_GIT_SUBCOMMANDS = frozenset({"diff", "status", "show"})
@@ -497,6 +499,10 @@ def build_code_tools(
             raise ToolError(f"Result exceeds {MAX_WRITE_BYTES} bytes.")
         if encoded == raw:
             raise ToolError("Replacement would not change the file.")
+        if target.suffix in PYTHON_SUFFIXES and "\\n" in args.new_text:
+            start = before.index(args.old_text)
+            if _has_stray_literal_newline(after, start, start + len(args.new_text)):
+                raise ToolError(_literal_newline_error(before, args.old_text, args.new_text))
 
         diff_lines = difflib.unified_diff(
             list(StringIO(before, newline="\n")),
@@ -746,29 +752,70 @@ def _replace_mismatch_error(text: str, old_text: str, count: int) -> str:
                 f"{supplied} where the file has {expected}. Copy old_text exactly from "
                 f"read_file content, using real {expected} at those positions. "
                 "Check new_text for the same extra layer of JSON escaping. No edit was applied; "
-                "arguments were not rewritten."
+                f"arguments were not rewritten. {_file_excerpt(candidate)}"
             )
     span = _whitespace_only_match(text, old_text)
     if span is not None:
         start, end = span
         first_line = text.count("\n", 0, start) + 1
         last_line = text.count("\n", 0, end - 1) + 1
-        actual = text[start:end]
-        source = (
-            f"The exact file text is:\n{actual}"
-            if len(actual) <= MAX_MISMATCH_EXCERPT_CHARS
-            else "Read those lines again and copy them exactly."
-        )
         return (
             "Expected exactly one old_text match; found 0. old_text differs from "
             f"lines {first_line}-{last_line} only in whitespace. Resend old_text with the "
             "file's indentation, spaces and line breaks, and check new_text for the same "
-            f"mistake. No edit was applied. {source}"
+            f"mistake. No edit was applied. {_file_excerpt(text[start:end])}"
         )
     return (
         "Expected exactly one old_text match; found 0. "
         "Copy old_text exactly from the latest read_file content."
     )
+
+
+def _file_excerpt(text: str) -> str:
+    if len(text) > MAX_MISMATCH_EXCERPT_CHARS:
+        return "Read those lines again and copy them exactly."
+    return f"The exact file text is:\n{text}"
+
+
+def _python_syntax_error(source: str) -> SyntaxError | None:
+    try:
+        ast.parse(source)
+    except SyntaxError as exc:
+        return exc
+    except (ValueError, RecursionError, MemoryError):
+        return SyntaxError("source cannot be parsed")
+    return None
+
+
+def _has_stray_literal_newline(source: str, start: int, end: int) -> bool:
+    """Tell whether source[start:end] has a backslash-n outside any string or comment.
+
+    Python's own parser decides, because a backslash-n inside a string is valid code.
+    """
+    error = _python_syntax_error(source)
+    if error is None or error.lineno is None or "after line continuation" not in error.msg:
+        return False
+    # Use the line only: the reported column is wrong after a multi-line string.
+    # Match Python's line endings; splitlines() would also split on form feeds.
+    lines = re.split(r"(?<=\n)|(?<=\r)(?!\n)", source)
+    line_start = sum(map(len, lines[: error.lineno - 1]))
+    line_end = line_start + len(lines[error.lineno - 1])
+    return "\\n" in source[max(start, line_start) : min(end, line_end)]
+
+
+def _literal_newline_error(before: str, old_text: str, new_text: str) -> str:
+    message = (
+        "No edit was applied. new_text contains the two characters backslash and n outside a "
+        "string, where Python needs a real line break. Resend the same call with real line "
+        "breaks in new_text."
+    )
+    suggestion = new_text.replace("\\n", "\n")
+    if (
+        len(suggestion) > MAX_MISMATCH_EXCERPT_CHARS
+        or _python_syntax_error(before.replace(old_text, suggestion, 1)) is not None
+    ):
+        return message
+    return f"{message} new_text with real line breaks is:\n{suggestion}"
 
 
 def _match_lines(text: str, old_text: str) -> list[int]:

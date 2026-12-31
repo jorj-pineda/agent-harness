@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import shutil
@@ -222,7 +223,7 @@ async def test_replace_text_mismatch_errors_say_how_to_fix_the_call(tmp_path: Pa
 
 
 async def _replace_in_new_file(target: Path, source: str, old_text: str, new_text: str) -> None:
-    target.write_bytes(source.encode())
+    await asyncio.to_thread(target.write_bytes, source.encode())
     reg = ToolRegistry()
     register_code_tools(reg, workspace=Workspace(root=target.parent))
     sha = (await reg.invoke("read_file", {"path": target.name}))["sha256"]
@@ -248,7 +249,7 @@ async def test_replace_text_shows_the_file_text_when_old_text_has_literal_newlin
     assert str(error.value).endswith(f"The exact file text is:\n{source.rstrip()}")
 
 
-@pytest.mark.parametrize("line_break", ["\n", "\r\n"])
+@pytest.mark.parametrize("line_break", ["\n", "\r\n", "\r", "\n\f\n"])
 async def test_replace_text_rejects_literal_newlines_in_python_code(
     tmp_path: Path, line_break: str
 ) -> None:
@@ -265,6 +266,18 @@ async def test_replace_text_rejects_literal_newlines_in_python_code(
 
     await _replace_in_new_file(target, source, "    return list(set(items))", intended)
     assert target.read_bytes().decode().endswith(intended)
+
+
+async def test_replace_text_rejects_a_literal_newline_after_a_multiline_docstring(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ToolError, match="new_text contains the two characters"):
+        await _replace_in_new_file(
+            tmp_path / "a.py",
+            "def f():\n    return 1\n",
+            "    return 1",
+            '    """One\n    two.\n    """\\n    return 2',
+        )
 
 
 async def test_replace_text_does_not_suggest_text_that_would_break_a_string(
