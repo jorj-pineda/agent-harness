@@ -28,8 +28,8 @@ Code comments cite these numbers. Do not renumber them.
    so adding a backend should not change the loop.
 3. **Look up facts about local or open-weights models on the web.** Versions, sizes and defaults
    change often. Do not answer from memory.
-4. **The legacy SQL tool is read-only.** It uses a read-only connection, parameterized queries, a
-   server-side row limit and a log line per query.
+4. **The legacy SQL tools are read-only.** They use a read-only connection and parameterized
+   queries, and log every call. Tools that list records enforce a row limit on the server.
 5. **Every response carries its metadata.** The contract is `TurnResponse` in `harness/state.py`.
    `confidence` is an old tool-evidence heuristic, not a measure of whether a patch is correct.
 6. **Workspace tools confine paths to the workspace. Commands use argv allowlists, never
@@ -44,14 +44,14 @@ Code comments cite these numbers. Do not renumber them.
 |---|---|
 | `harness/loop.py` | The agent loop, retries and stop reasons |
 | `harness/runtime.py` | Shared setup for the API and real-task evaluations |
-| `harness/config.py` | Every setting, with defaults and limits |
+| `harness/config.py` | Application settings, their defaults and configurable limits |
 | `harness/state.py`, `harness/trace.py` | The response contract and the per-request trace |
 | `harness/grounding.py`, `harness/memory.py` | Evidence harvesting and memory integration |
 | `providers/` | Ollama, Anthropic, and OpenAI with compatible endpoints |
 | `tools/`, `workspace/` | File, search, edit and command tools, and workspace tracking |
 | `memory/`, `data/` | The memory store, SQLite schemas and the legacy support data |
 | `api/`, `cli/`, `ui/` | The FastAPI server and its two clients. Clients only use HTTP |
-| `evals/run.py` | Scripted scenarios with fake models. They test mechanics, not model quality |
+| `evals/run.py` | Scenarios with simulated tools. The default uses fake models and tests mechanics only. `--live` uses a real model, but still proves no working patches |
 | `evals/real_run.py` | Real edits in disposable workspaces, graded by separate acceptance checks |
 
 The support SQL and document search tools are off unless `ENABLE_SUPPORT_TOOLS=true`.
@@ -75,8 +75,13 @@ uv run python -m evals.real_run --validate-only             # check the task fix
 - Lines up to 100 characters, formatted and linted with Ruff.
 - Comments explain why, never what.
 - Commit messages use the imperative: "Add confidence scoring".
-- When several agents work at once, stay in your own file scope and ask Jorge before crossing it.
-  Only append to `pyproject.toml`; do not reorder or re-pin.
+
+When several agents work at once:
+
+- Stay in your own file scope and ask Jorge before crossing it.
+- Claude Code owns `CLAUDE.md`. Other agents record decisions in commit messages.
+- Only append to `pyproject.toml`. Do not reorder or re-pin.
+- On large branches, stop after each substep with a summary and wait for Jorge's go-ahead.
 
 ## Deferred
 
@@ -88,6 +93,8 @@ Revisit these only when a concrete need appears.
 - **A shared tool-spec translator.** Each provider converts tool specs itself.
 - **Model-judged confidence.** Self-reported scores need checking against real results first.
 - **Per-sentence citations.** Citations cover a whole turn.
+- **Rewriting the answer on escalation.** `escalated` is only a flag. The model's answer is kept as
+  it is, so clients decide how to show it.
 
 ## Out of scope
 
