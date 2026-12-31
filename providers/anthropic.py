@@ -18,7 +18,6 @@ from anthropic import APIError, AsyncAnthropic
 from anthropic.types import Message, TextBlock, ToolUseBlock
 
 from .base import (
-    UNDECODABLE_BODY,
     ChatMessage,
     FinishReason,
     ProviderError,
@@ -89,14 +88,13 @@ class AnthropicProvider:
 
         start = time.perf_counter()
         try:
-            with reading_reply("Anthropic", start, UNDECODABLE_BODY):
-                message = await self._client.messages.create(**kwargs)
+            reply = await self._client.messages.with_raw_response.create(**kwargs)
         except APIError as exc:
             raise ProviderError(f"Anthropic chat request failed: {exc}") from exc
         latency_ms = (time.perf_counter() - start) * 1000
         with reading_reply("Anthropic", start):
             return _response_from_anthropic(
-                message, fallback_model=self._model, latency_ms=latency_ms
+                reply.parse(), fallback_model=self._model, latency_ms=latency_ms
             )
 
 

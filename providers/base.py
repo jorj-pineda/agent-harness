@@ -27,9 +27,6 @@ Role = Literal["system", "user", "assistant", "tool"]
 FinishReason = Literal["stop", "tool_use", "length", "content_filter", "error"]
 
 
-# What the SDKs raise for a JSON body they cannot decode, before returning any reply.
-UNDECODABLE_BODY = (json.JSONDecodeError, UnicodeDecodeError)
-
 INVALID_TOOL_ARGUMENTS = (
     "Tool not executed: its arguments were not one valid JSON object. "
     "Resend the call with every argument inside a single JSON object."
@@ -249,21 +246,18 @@ class ProviderError(Exception):
 
 
 @contextmanager
-def reading_reply(
-    provider: str,
-    started: float,
-    errors: tuple[type[Exception], ...] = (AttributeError, LookupError, TypeError, ValueError),
-) -> Iterator[None]:
+def reading_reply(provider: str, started: float) -> Iterator[None]:
     """Turn a reply of the wrong shape into a provider failure.
 
     `started` is the `time.perf_counter()` value from before the request.
 
     Servers can answer 200 with anything, and the SDKs do not validate it. Validation errors
-    quote the reply, so only the error type is kept.
+    quote the reply, so only the error type is kept. Do not wrap the request itself: building
+    one can raise the same errors, for example for an API key that is not ASCII.
     """
     try:
         yield
-    except errors as exc:
+    except (AttributeError, LookupError, TypeError, ValueError, RecursionError) as exc:
         raise ProviderError(
             f"{provider} sent a reply the harness could not read ({type(exc).__name__})",
             failure=ProviderFailure(

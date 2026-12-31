@@ -101,7 +101,7 @@ class OllamaProvider:
         latency_ms = (time.perf_counter() - start) * 1000
         try:
             payload = response.json()
-        except ValueError:
+        except (ValueError, RecursionError):
             payload = None
         if not isinstance(payload, dict) or not isinstance(payload.get("message"), dict):
             raise ProviderError(

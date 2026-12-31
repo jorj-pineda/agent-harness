@@ -22,7 +22,6 @@ from pydantic import ValidationError
 
 from . import compatible_transport_options as compatible_transport_options
 from .base import (
-    UNDECODABLE_BODY,
     ChatMessage,
     ChatProvider,
     ContinuationState,
@@ -131,14 +130,13 @@ class OpenAIProvider:
 
         start = time.perf_counter()
         try:
-            with reading_reply("OpenAI", start, UNDECODABLE_BODY):
-                completion = await self._client.chat.completions.create(**kwargs)
+            reply = await self._client.chat.completions.with_raw_response.create(**kwargs)
         except APIError as exc:
             raise ProviderError(f"OpenAI chat request failed: {exc}") from exc
         latency_ms = (time.perf_counter() - start) * 1000
         with reading_reply("OpenAI", start):
             return _response_from_openai(
-                completion,
+                reply.parse(),
                 fallback_model=self._model,
                 latency_ms=latency_ms,
                 replay_reasoning_content=self._replay_reasoning_content,
