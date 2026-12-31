@@ -25,6 +25,7 @@ from .base import (
     TokenUsage,
     ToolCall,
     ToolSpec,
+    reading_reply,
     reject_unsupported_continuation,
 )
 
@@ -87,11 +88,14 @@ class AnthropicProvider:
 
         start = time.perf_counter()
         try:
-            message = await self._client.messages.create(**kwargs)
+            reply = await self._client.messages.with_raw_response.create(**kwargs)
         except APIError as exc:
             raise ProviderError(f"Anthropic chat request failed: {exc}") from exc
         latency_ms = (time.perf_counter() - start) * 1000
-        return _response_from_anthropic(message, fallback_model=self._model, latency_ms=latency_ms)
+        with reading_reply("Anthropic", latency_ms):
+            return _response_from_anthropic(
+                reply.parse(), fallback_model=self._model, latency_ms=latency_ms
+            )
 
 
 def _split_system(messages: list[ChatMessage]) -> tuple[str, list[dict[str, Any]]]:
@@ -171,5 +175,5 @@ def _response_from_anthropic(
         ),
         model=message.model or fallback_model,
         latency_ms=latency_ms,
-        raw=message.model_dump(),
+        raw=message.model_dump(warnings=False),
     )
