@@ -30,6 +30,8 @@ and offline evaluation suites pass cleanly; unattended coding reliability (G3–
      slip, and cancellable fallback search that runs off the server's event loop without ripgrep.
      On local `gemma4:12b`, given the same whitespace slip on 17 tasks, the next call fixed the edit
      in 10 runs with the new error and 0 without it. Accepted tasks stayed at 14 of 17.
+   - `replace_text` rejects a literal backslash-n in Python code. On `gemma4:12b`, the same bad edit
+     broke the file in 8 of 8 tasks before and 0 of 8 after. Other languages are unchecked.
 5. **Measured coding-quality improvements (open — G3 & G4)**
    - Measure same-model performance on real tasks (`evals/real_run.py`) and held-out tasks
      (`evals/heldout_tasks/v1`) across at least two models under comparable budgets.

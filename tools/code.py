@@ -6,9 +6,12 @@ structured results (repo-relative paths, line numbers) for downstream grounding.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import difflib
 import hashlib
+import io
+import itertools
 import logging
 import os
 import re
@@ -16,6 +19,7 @@ import shutil
 import stat
 import tempfile
 import threading
+import tokenize
 from collections.abc import Iterator, Mapping
 from fnmatch import fnmatch
 from io import BytesIO, StringIO
@@ -50,6 +54,7 @@ MAX_GREP_FILE_BYTES = 2_000_000
 MAX_GREP_SCAN_BYTES = 16_000_000
 MAX_MISMATCH_EXCERPT_CHARS = 4_000
 MAX_REPORTED_MATCH_LINES = 10
+PYTHON_SUFFIXES = frozenset({".py", ".pyi"})
 
 ALLOWED_ROOT_COMMANDS = frozenset({"pytest", "ruff", "mypy", "git", "python", "python3", "npm"})
 ALLOWED_GIT_SUBCOMMANDS = frozenset({"diff", "status", "show"})
@@ -497,6 +502,10 @@ def build_code_tools(
             raise ToolError(f"Result exceeds {MAX_WRITE_BYTES} bytes.")
         if encoded == raw:
             raise ToolError("Replacement would not change the file.")
+        if target.suffix in PYTHON_SUFFIXES and "\\n" in args.new_text:
+            start = before.index(args.old_text)
+            if _adds_literal_newline(before, args.old_text, args.new_text, start):
+                raise ToolError(_literal_newline_error(before, args.old_text, args.new_text, start))
 
         diff_lines = difflib.unified_diff(
             list(StringIO(before, newline="\n")),
@@ -746,29 +755,106 @@ def _replace_mismatch_error(text: str, old_text: str, count: int) -> str:
                 f"{supplied} where the file has {expected}. Copy old_text exactly from "
                 f"read_file content, using real {expected} at those positions. "
                 "Check new_text for the same extra layer of JSON escaping. No edit was applied; "
-                "arguments were not rewritten."
+                f"arguments were not rewritten. {_file_excerpt(candidate)}"
             )
     span = _whitespace_only_match(text, old_text)
     if span is not None:
         start, end = span
         first_line = text.count("\n", 0, start) + 1
         last_line = text.count("\n", 0, end - 1) + 1
-        actual = text[start:end]
-        source = (
-            f"The exact file text is:\n{actual}"
-            if len(actual) <= MAX_MISMATCH_EXCERPT_CHARS
-            else "Read those lines again and copy them exactly."
-        )
         return (
             "Expected exactly one old_text match; found 0. old_text differs from "
             f"lines {first_line}-{last_line} only in whitespace. Resend old_text with the "
             "file's indentation, spaces and line breaks, and check new_text for the same "
-            f"mistake. No edit was applied. {source}"
+            f"mistake. No edit was applied. {_file_excerpt(text[start:end])}"
         )
     return (
         "Expected exactly one old_text match; found 0. "
         "Copy old_text exactly from the latest read_file content."
     )
+
+
+def _file_excerpt(text: str) -> str:
+    if len(text) > MAX_MISMATCH_EXCERPT_CHARS:
+        return "Read those lines again and copy them exactly."
+    return f"The exact file text is:\n{text}"
+
+
+def _python_syntax_error(source: str) -> SyntaxError | None:
+    try:
+        ast.parse(source.removeprefix("\ufeff"))
+    except SyntaxError as exc:
+        return exc
+    except (ValueError, RecursionError, MemoryError):
+        return SyntaxError("source cannot be parsed")
+    return None
+
+
+def _stray_backslash_span(source: str) -> tuple[int, int] | None:
+    """Locate the line where Python reports a backslash outside a string or comment."""
+    error = _python_syntax_error(source)
+    if error is None or error.lineno is None or "after line continuation" not in error.msg:
+        return None
+    # Use the line only: the reported column is wrong after a multi-line string.
+    lines = _python_lines(source)
+    start = sum(map(len, lines[: error.lineno - 1]))
+    return start, start + len(lines[error.lineno - 1])
+
+
+def _python_lines(source: str) -> list[str]:
+    # splitlines() would also split on form feeds, which Python does not count.
+    return re.split(r"(?<=\n)|(?<=\r)(?!\n)", source)
+
+
+def _adds_literal_newline(before: str, old_text: str, new_text: str, start: int) -> bool:
+    """Tell whether the edit puts a backslash-n outside any string or comment.
+
+    Python's own parser decides, because a backslash-n inside a string is valid code.
+    """
+    end = start + len(new_text)
+    after = before[:start] + new_text + before[start + len(old_text) :]
+    stray = _stray_backslash_span(after)
+    if stray is None or "\\n" not in after[max(start, stray[0]) : min(end, stray[1])]:
+        return False
+    existing = _stray_backslash_span(before)
+    if existing is None or existing[1] <= start or existing[0] >= start + len(old_text):
+        return True
+    # The edited line was already broken. Blame the edit only if its backslash-n matters.
+    masked = after[:start] + new_text.replace("\\n", "  ") + after[end:]
+    return _stray_backslash_span(masked) is None
+
+
+def _literal_newline_error(before: str, old_text: str, new_text: str, start: int) -> str:
+    message = (
+        "No edit was applied. new_text contains the two characters backslash and n outside a "
+        "string, where Python needs a real line break. Resend the same call with real line "
+        "breaks in new_text."
+    )
+    suggestion = new_text.replace("\\n", "\n")
+    corrected = before[:start] + suggestion + before[start + len(old_text) :]
+    converted = {
+        start + match.start() - index for index, match in enumerate(re.finditer(r"\\n", new_text))
+    }
+    if len(suggestion) > MAX_MISMATCH_EXCERPT_CHARS or not converted <= _code_line_ends(corrected):
+        return message
+    return f"{message} new_text with real line breaks is:\n{suggestion}"
+
+
+def _code_line_ends(source: str) -> set[int]:
+    """Return the line breaks that end code, not ones inside a string or after a comment."""
+    if _python_syntax_error(source) is not None:
+        return set()
+    line_starts = [0, *itertools.accumulate(map(len, _python_lines(source)))]
+    ends: set[int] = set()
+    previous = tokenize.ENCODING
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(source, newline="").readline):
+            if token.type in (tokenize.NEWLINE, tokenize.NL) and previous != tokenize.COMMENT:
+                ends.add(line_starts[token.start[0] - 1] + token.start[1])
+            previous = token.type
+    except (tokenize.TokenError, SyntaxError):
+        return set()
+    return ends
 
 
 def _match_lines(text: str, old_text: str) -> list[int]:
