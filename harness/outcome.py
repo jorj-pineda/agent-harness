@@ -54,20 +54,23 @@ _PYTEST = _CheckOptions(
             "--version",
             "--co",
             "--collect-only",
+            "--collectonly",
             "--cache-show",
             "--fixtures",
             "--funcargs",
             "--fixtures-per-test",
             "--markers",
             "--setup-only",
+            "--setuponly",
             "--setup-plan",
+            "--setupplan",
         }
     ),
     short="hV",
     short_with_value="kmrWcpon",
 )
 _MYPY = _CheckOptions(
-    long=frozenset({"--help", "--version", "--command"}),
+    long=frozenset({"--help", "--version", "--command", "--dump-graph"}),
     short="hVc",
     short_with_value="Omp",
 )
@@ -76,7 +79,8 @@ _MYPY = _CheckOptions(
 def _skips_checking(args: list[str], options: _CheckOptions) -> bool:
     for arg in args:
         name = arg.split("=", 1)[0]
-        if name in options.long:
+        # All three tools read more options from an `@file`, which is not visible here.
+        if name in options.long or arg.startswith("@"):
             return True
         if arg.startswith("--"):
             # mypy accepts any unambiguous abbreviation, such as `--vers`.
