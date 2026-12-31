@@ -66,6 +66,32 @@ async def test_blocked_python_command_names_the_configured_check(tmp_path: Path)
         assert (await registry.invoke("run_command", command))["success"] is True
 
 
+@pytest.mark.parametrize(
+    "check",
+    [
+        ["ruff", "check", "."],
+        ["mypy", "app.py"],
+        ["npm", "--prefix", "web", "run", "test:run"],
+    ],
+)
+async def test_blocked_python_command_does_not_call_every_check_tests(
+    tmp_path: Path, check: list[str]
+) -> None:
+    with FactStore(tmp_path / "memory.db") as store:
+        registry = build_registry(
+            fact_store=store,
+            user_id="dev",
+            workspace_root=str(tmp_path),
+            project_check_argv=check,
+        )
+        with pytest.raises(ToolError) as error:
+            await registry.invoke("run_command", {"argv": ["python3", "app.py"]})
+    suggestion = (
+        f"To run the project check, call run_command with exactly: {json.dumps({'argv': check})}"
+    )
+    assert str(error.value).endswith(suggestion)
+
+
 @pytest.mark.parametrize("toolset", ["full", "whole_file"])
 async def test_direct_prompt_reaches_shared_provider_without_changing_limits(tmp_path, toolset):
     settings = Settings(_env_file=None, coding_prompt_profile="direct", coding_toolset=toolset)
