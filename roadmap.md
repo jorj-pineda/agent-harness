@@ -26,6 +26,10 @@ and offline evaluation suites pass cleanly; unattended coding reliability (G3–
 4. **Speed, lean codebase & usability (in progress)**
    - Lazy provider SDK imports, cached token estimation, fast single-`lstat` workspace snapshots,
      WAL-mode indexed SQLite storage, direct CLI `serve` flags, and removal of closed-cohort eval bloat.
+   - `replace_text` errors that name the matching lines and return the exact text after a whitespace
+     slip, and cancellable fallback search that runs off the server's event loop without ripgrep.
+     On local `gemma4:12b`, given the same whitespace slip on 17 tasks, the next call fixed the edit
+     in 10 runs with the new error and 0 without it. Accepted tasks stayed at 14 of 17.
 5. **Measured coding-quality improvements (open — G3 & G4)**
    - Measure same-model performance on real tasks (`evals/real_run.py`) and held-out tasks
      (`evals/heldout_tasks/v1`) across at least two models under comparable budgets.

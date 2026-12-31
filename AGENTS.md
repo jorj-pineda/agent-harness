@@ -90,6 +90,8 @@ If using `.venv/bin/pytest` directly, put `.venv/bin` on `PATH` as well: integra
 tests launch `pytest` as a subprocess. Report environmental failures separately
 from product regressions. Documentation-only edits do not require the test suite.
 
+To prove a user-visible change in the real panel or CLI, follow [.claude/skills/verify-agent-harness/SKILL.md](.claude/skills/verify-agent-harness/SKILL.md).
+
 ## Execution and user work
 
 Path validation and command allowlists are not process isolation. Preserve that

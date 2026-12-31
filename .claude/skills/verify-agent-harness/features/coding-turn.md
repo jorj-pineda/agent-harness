@@ -6,6 +6,7 @@ A user sends a coding task, watches each tool call appear, and reviews the diff 
 
 - `turn-panel` runs a task from the panel and shows tool cards and the turn review.
 - `turn-cli` runs a task from the terminal chat and prints the same review.
+- `turn-edit-recovery` shows a rejected edit, the reason, and the corrected edit.
 - `turn-cancel-panel` stops a running turn from the panel.
 - `turn-cancel-cli` stops a running turn from a second terminal.
 
@@ -32,6 +33,14 @@ Preconditions: the baseline in [README.md](README.md).
 - **Start another held turn.** Run `$V browser click 'role=button[name="New session"]'`, `$V browser wait 'text=Active tool policy: standard'`, `$V browser fill '#input' 'hold turn'`, `$V browser press '#input' Enter`, and `$V browser wait 'role=button[name="Cancel turn"][disabled=false]'`.
 - **Cancel from the CLI.** Run `OWNER=$($V browser text '#memory-owner' | sed 's/Owner: //')`, then `SESSION=$($V cli -- runs --user-id "$OWNER" | awk '$2 == "running"' | sed 's/.*session=//')`, then `$V cli -- cancel "$SESSION" --user-id "$OWNER"`. The command exits 0, and `$V browser wait 'text=completion: cancelled'` succeeds.
 - **Use the terminal chat.** Run `$V cli --stdin 'explain divide\n/quit' -- chat`. It prints `calc.py has 9 lines` and `status=completed checks=not_run`.
+
+To drive `turn-edit-recovery`, start from a fresh `up`:
+
+- **Send the task.** Open a session as above, then run `$V browser fill '#input' 'misquote divide'` and `$V browser press '#input' Enter`.
+- **Wait for the review.** Run `$V browser wait 'text=completion: completed'` and `$V browser wait 'text=checks: passed'`.
+- **Check the rejected edit.** Run `$V browser text '#messages'`. It shows one `replace_text` error containing `only in whitespace`, then a second `replace_text` that succeeds.
+- **Capture the panel.** Run `$V browser shot edit-recovery`.
+- **Confirm the edit.** Run `$V exec -- grep -n '    return a / b' calc.py` and `$V exec -- python -m pytest -q`. Both exit 0.
 
 ## Gotchas
 

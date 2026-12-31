@@ -64,6 +64,25 @@ def fix_divide(results: list[str]) -> dict[str, Any] | str:
     return f"Stub finished: pytest exited {json.loads(results[2])['exit_code']}."
 
 
+def misquote_divide(results: list[str]) -> dict[str, Any] | str:
+    if not results:
+        return call("read_file", path="calc.py")
+    edit = {"path": "calc.py", "expected_sha256": json.loads(results[0])["sha256"]}
+    if len(results) == 1:
+        misquoted = (
+            "def divide(a: int, b: int) -> float:\n"
+            "return 0.0  # intentional bug — Phase 4 e2e tests fix with write_file + pytest"
+        )
+        return call("replace_text", old_text=misquoted, new_text="unused", **edit)
+    if len(results) == 2:
+        exact = json.loads(results[1]).split("The exact file text is:\n")[1]
+        fixed = exact.partition("return")[0] + "return a / b"
+        return call("replace_text", old_text=exact, new_text=fixed, **edit)
+    if len(results) == 3:
+        return call("run_command", argv=["python", "-m", "pytest", "-q"])
+    return f"Stub finished: pytest exited {json.loads(results[3])['exit_code']}."
+
+
 def explain_divide(results: list[str]) -> dict[str, Any] | str:
     if not results:
         return call("read_file", path="calc.py")
@@ -88,6 +107,7 @@ def hold_turn(results: list[str]) -> dict[str, Any]:
 
 SCRIPTS = {
     "fix divide": fix_divide,
+    "misquote divide": misquote_divide,
     "explain divide": explain_divide,
     "force edit": force_edit,
     "remember check": remember_check,

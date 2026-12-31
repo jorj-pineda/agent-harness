@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import shutil
+import threading
+import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -116,3 +120,55 @@ async def test_limit_is_global_and_ignored_matches_do_not_consume_it(
         await reg.invoke("grep_repo", {"pattern": "needle"})
     narrowed = await reg.invoke("grep_repo", {"pattern": "needle", "path": "third.py"})
     assert narrowed == [{"path": "third.py", "line": 1, "text": "needle"}]
+
+
+async def test_fallback_search_leaves_the_event_loop_responsive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    select_backend("python", monkeypatch)
+    source = tmp_path / "module.py"
+    source.write_text("needle\n")
+    loop_ran = threading.Event()
+    loop_ran_during_search: list[bool] = []
+
+    def slow_files(_workspace: Workspace, _target: Path) -> Iterator[Path]:
+        loop_ran_during_search.append(loop_ran.wait(timeout=5))
+        yield source
+
+    monkeypatch.setattr("tools.code._iter_files", slow_files)
+    search = asyncio.create_task(registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"}))
+    while not search.done():
+        await asyncio.sleep(0.01)
+        if not loop_ran_during_search:
+            loop_ran.set()
+    assert await search == [{"path": "module.py", "line": 1, "text": "needle"}]
+    assert loop_ran_during_search == [True]
+
+
+async def test_cancelled_fallback_search_stops_scanning_before_returning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    select_backend("python", monkeypatch)
+    source = tmp_path / "module.py"
+    source.write_text("nothing here\n")
+    scanning = threading.Event()
+    finished = threading.Event()
+    deadline = time.monotonic() + 5
+
+    def endless_files(_workspace: Workspace, _target: Path) -> Iterator[Path]:
+        try:
+            while time.monotonic() < deadline:
+                scanning.set()
+                time.sleep(0.05)
+                yield source
+        finally:
+            finished.set()
+
+    monkeypatch.setattr("tools.code._iter_files", endless_files)
+    search = asyncio.create_task(registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"}))
+    assert await asyncio.to_thread(scanning.wait, 5)
+    search.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await search
+    assert finished.is_set()
+    assert time.monotonic() < deadline
