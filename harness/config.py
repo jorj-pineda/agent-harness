@@ -233,7 +233,8 @@ class Settings(BaseSettings):
             raise ValueError("Project check must be a non-empty single-line argv list")
         if not is_verification_command(value):
             raise ValueError(
-                "Project check must be pytest, ruff check, mypy, or npm [--prefix DIR] run test:run"
+                "Project check must be pytest, ruff check, mypy, or npm [--prefix DIR] "
+                "run test:run, without options that can pass without checking the project"
             )
         return value
 
