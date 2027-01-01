@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -100,6 +101,31 @@ def fill(root: Path, sizes: dict[str, int]) -> None:
         (root / folder).mkdir(parents=True)
         for number in range(count):
             (root / folder / f"f{number}.py").write_bytes(b"")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="chmod cannot lock a folder")
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root reads any folder")
+async def test_tree_marks_an_unreadable_folder_and_lists_the_rest(tmp_path: Path) -> None:
+    locked = tmp_path / "db"
+    locked.mkdir()
+    (locked / "hidden.py").touch()
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").touch()
+    reg = registry(tmp_path, ())
+    locked.chmod(0)
+    try:
+        rows = await reg.invoke("tree", {"depth": 2})
+        shallow = await reg.invoke("tree", {"depth": 1})
+    finally:
+        locked.chmod(0o700)
+    assert [(row["path"], row["kind"]) for row in rows] == [
+        (".", "dir"),
+        ("db", "unreadable dir"),
+        ("src", "dir"),
+        ("src/app.py", "file"),
+    ]
+    # A folder at the depth limit is never opened, so the listing makes no claim about it.
+    assert {row["kind"] for row in shallow} == {"dir"}
 
 
 LISTINGS = [("list_dir", "MAX_LIST_ENTRIES", {}), ("tree", "MAX_TREE_ENTRIES", {"depth": 1})]

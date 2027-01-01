@@ -1232,13 +1232,18 @@ def _walk_tree(
             return
         rel = workspace.relative_str(current)
         kind = _entry_kind(current)
-        yield rel, kind, rel_depth
+        children: list[Path] = []
         if kind == "dir" and rel_depth < max_depth:
-            for child in sorted(current.iterdir(), key=lambda p: p.name):
-                child_rel = child.relative_to(workspace.root)
-                if workspace.is_ignored(child_rel):
-                    continue
-                yield from _walk(child, depth + 1)
+            try:
+                children = sorted(current.iterdir(), key=lambda p: p.name)
+            except PermissionError:
+                kind = "unreadable dir"
+        yield rel, kind, rel_depth
+        for child in children:
+            child_rel = child.relative_to(workspace.root)
+            if workspace.is_ignored(child_rel):
+                continue
+            yield from _walk(child, depth + 1)
 
     yield from _walk(target, 0)
 
