@@ -179,6 +179,8 @@ async def run_process(
             if timed_out:
                 # A detached descendant can hold the pipes open, so this wait is bounded.
                 await asyncio.wait({stdout_task, stderr_task}, timeout=OUTPUT_GRACE_S)
+            # asyncio keeps our pipe ends open until every holder exits, and has no public close.
+            process._transport.close()  # type: ignore[attr-defined]
             for task in (stdout_task, stderr_task):
                 task.cancel()
             await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
