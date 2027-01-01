@@ -12,17 +12,20 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from fnmatch import fnmatch
 from pathlib import Path
 
 from .changes import WorkspaceChanges, compare, snapshot
-from .core import DEFAULT_IGNORE_GLOBS, Workspace, WorkspaceError
+from .core import DEFAULT_IGNORE_GLOBS, Workspace, WorkspaceError, matches_ignore_pattern
 
 COPY_IGNORE_PATTERNS = (*DEFAULT_IGNORE_GLOBS, ".env", ".env.*")
 
 
 def _ignored(name: str) -> bool:
-    return any(fnmatch(name, pattern) for pattern in COPY_IGNORE_PATTERNS)
+    return matches_ignore_pattern(name, COPY_IGNORE_PATTERNS)
+
+
+def _copytree_ignore(_directory: str, names: list[str]) -> set[str]:
+    return {name for name in names if _ignored(name)}
 
 
 def _reject_symlinks(root: Path) -> None:
@@ -63,7 +66,7 @@ def disposable_workspace(source: Path) -> Iterator[DisposableWorkspace]:
             source,
             root,
             symlinks=True,
-            ignore=shutil.ignore_patterns(*COPY_IGNORE_PATTERNS),
+            ignore=_copytree_ignore,
         )
         workspace = Workspace(root=root)
         yield DisposableWorkspace(workspace=workspace, baseline=_snapshot(root))

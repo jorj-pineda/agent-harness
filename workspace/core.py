@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 
@@ -18,6 +20,18 @@ DEFAULT_IGNORE_GLOBS: tuple[str, ...] = (
     ".mypy_cache",
     ".pytest_cache",
 )
+
+
+def is_env_name(name: str) -> bool:
+    """True when a path component names a .env or .env.* file in any letter case."""
+    folded = name.casefold()
+    return folded == ".env" or folded.startswith(".env.")
+
+
+def matches_ignore_pattern(name: str, patterns: Iterable[str]) -> bool:
+    """Case-insensitive match for workspace ignore literals and globs."""
+    folded = name.casefold()
+    return any(fnmatchcase(folded, pattern.casefold()) for pattern in patterns)
 
 
 @dataclass(frozen=True)
