@@ -720,17 +720,24 @@ def test_command_that_could_not_check_anything_is_unavailable(command, stdout, s
 
 
 @pytest.mark.parametrize(
-    "command,stdout",
+    "command,stdout,stderr",
     [
-        ("ruff check missing.py bad.py", _F401 + _E902 + "Found 2 errors.\n"),
-        ("ruff check bad.py", _F401 + "Found 1 error.\n"),
-        ("pytest -q", _E902 + "Found 1 error.\n" + _NO_SCRIPT),
-        ("npm run test:run", _NO_SCRIPT),
+        ("ruff check missing.py bad.py", _F401 + _E902 + "Found 2 errors.\n", ""),
+        ("ruff check bad.py", _F401 + "Found 1 error.\n", ""),
+        (
+            "ruff check --output-format concise .",
+            "E902 .py:1:8: F401 [*] `os` imported but unused\nFound 1 error.\n",
+            "",
+        ),
+        ("pytest -q", _E902 + "Found 1 error.\n", _NO_SCRIPT),
+        ("npm run test:run", _NO_SCRIPT, ""),
+        # npm prints this header before it runs a script, so the script exists and failed.
+        ("npm run test:run", "\n> test:run\n> node test.js\n\n", _NO_SCRIPT),
     ],
 )
-def test_real_findings_still_fail_when_output_mentions_a_missing_file(command, stdout):
+def test_real_findings_still_fail_when_output_mentions_a_missing_file(command, stdout, stderr):
     call = _check(command, 1)
-    call.result |= {"stdout": stdout, "stderr": ""}
+    call.result |= {"stdout": stdout, "stderr": stderr}
     assert harvest_checks([call])[0].status == "failed"
     assert verification_status([call, _check("mypy .", 0)]) == "failed"
 
