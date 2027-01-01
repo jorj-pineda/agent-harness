@@ -155,6 +155,13 @@ def unresolved_edit_blocks(tool_calls: list[ToolCallRecord]) -> list[str]:
     return sorted(blocked)
 
 
+def _comparable_error(error: str | None) -> str | None:
+    """Drop the output of a timed-out command, which can hold timings that differ every run."""
+    if error is not None and error.startswith("Command timed out after"):
+        return error.partition("\n")[0]
+    return error
+
+
 def repeated_unchanged_call(
     name: str,
     arguments: dict[str, object],
@@ -171,6 +178,6 @@ def repeated_unchanged_call(
         call.name == name
         and call.arguments == arguments
         and call.result == first.result
-        and call.error == first.error
+        and _comparable_error(call.error) == _comparable_error(first.error)
         for call in recent
     )
