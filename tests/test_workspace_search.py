@@ -237,7 +237,7 @@ async def test_fallback_reports_unreadable_directory(
         return scandir(path)
 
     monkeypatch.setattr(os, "scandir", deny_locked)
-    with pytest.raises(ToolError, match="could not read the folder locked") as error:
+    with pytest.raises(ToolError, match="could not read the folder 'locked'") as error:
         await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"})
     assert str(tmp_path) not in str(error.value)
 

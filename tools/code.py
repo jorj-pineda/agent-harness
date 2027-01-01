@@ -1197,7 +1197,7 @@ def _iter_files(workspace: Workspace, target: Path) -> Iterator[Path]:
     def walk_error(error: OSError) -> None:
         # Listing can also fail partway through a folder, and that error names no path.
         folder = (
-            f"the folder {workspace.relative_str(Path(error.filename))}"
+            f"the folder {workspace.relative_str(Path(error.filename))!r}"
             if error.filename
             else "a folder"
         )
