@@ -632,3 +632,125 @@ def test_failed_preflight_ruff_does_not_supersede_but_timeouts_and_partial_error
     assert verification_status([pytest_call, timed_out], required_check=["pytest"]) == "stale"
     assert verification_status([pytest_call, early_timeout], required_check=["pytest"]) == "stale"
     assert verification_status([pytest_call, partial_exit], required_check=["pytest"]) == "stale"
+
+
+def _check(command: str, exit_code: int) -> ToolCallRecord:
+    return ToolCallRecord(
+        name="run_command",
+        arguments={"argv": command.split()},
+        result={"exit_code": exit_code, "success": exit_code == 0},
+    )
+
+
+_EDIT = ToolCallRecord(name="write_file", result={"path": "a.py"})
+
+
+@pytest.mark.parametrize(
+    "calls",
+    [
+        [_check("pytest -q", 1), _check("ruff check .", 0)],
+        [_check("mypy .", 1), _check("pytest -q", 0)],
+        [_EDIT, _check("pytest -q", 1), _check("ruff check .", 0), _check("mypy .", 0)],
+        [_check("pytest -q", 0), _check("pytest -q", 1), _check("ruff check .", 0)],
+    ],
+)
+def test_passing_check_does_not_hide_another_failure_on_the_same_code(calls):
+    assert verification_status(calls) == "failed"
+    assert not harvest_verification_ran(calls)
+
+
+@pytest.mark.parametrize(
+    "calls",
+    [
+        # The same command passed when it was run again.
+        [_check("pytest -q", 1), _check("ruff check .", 0), _check("pytest -q", 0)],
+        # The code changed after the failure.
+        [_check("pytest -q", 1), _EDIT, _check("ruff check .", 0)],
+        [_check("ruff check .", 1), _check("ruff check --fix .", 0)],
+        # The first command never ran properly, so it found nothing wrong with the code.
+        [_check("pytest tests/missing.py", 4), _check("pytest tests", 0)],
+        [_check("pytest -k nothing", 5), _check("pytest", 0)],
+        [_check("mypy missing.py", 2), _check("mypy .", 0)],
+    ],
+)
+def test_resolved_or_unusable_failure_does_not_block_a_later_pass(calls):
+    assert verification_status(calls) == "passed"
+
+
+def test_failure_outside_the_configured_check_does_not_change_its_result():
+    calls = [_check("ruff check .", 1), _check("pytest -q", 0)]
+    assert verification_status(calls, required_check=["pytest", "-q"]) == "passed"
+
+
+@pytest.mark.parametrize(
+    "error", ["Tool not executed: token budget exhausted", "Command timed out after 120.0s"]
+)
+def test_rerun_that_gave_no_result_does_not_clear_a_failure(error):
+    rerun = ToolCallRecord(name="run_command", arguments={"argv": ["pytest", "-q"]}, error=error)
+    calls = [_check("pytest -q", 1), rerun, _check("ruff check .", 0)]
+    assert verification_status(calls) == "failed"
+
+
+_E902 = "E902 No such file or directory (os error 2)\n--> missing.py:1:1\n\n"
+_F401 = "F401 [*] `os` imported but unused\n --> bad.py:1:8\n\n"
+_NO_SCRIPT = 'npm error Missing script: "test:run"\nnpm error\n'
+
+
+@pytest.mark.parametrize(
+    "command,stdout,stderr",
+    [
+        ("ruff check missing.py", _E902 + "Found 1 error.\n", ""),
+        ("ruff check missing.py gone.py", _E902 * 2 + "Found 2 errors.\n", ""),
+        (
+            "ruff check --output-format concise missing.py",
+            "missing.py:1:1: E902 No such file or directory (os error 2)\nFound 1 error.\n",
+            "",
+        ),
+        ("npm run test:run", "", _NO_SCRIPT),
+        ("npm run test:run", "", _NO_SCRIPT.replace("error", "ERR!")),
+    ],
+)
+def test_command_that_could_not_check_anything_is_unavailable(command, stdout, stderr):
+    call = _check(command, 1)
+    call.result |= {"stdout": stdout, "stderr": stderr}
+    check = harvest_checks([call])[0]
+    assert (check.status, check.exit_code) == ("unavailable", 1)
+    assert check.error
+    assert verification_status([call, _check("pytest -q", 0)]) == "passed"
+
+
+@pytest.mark.parametrize(
+    "command,stdout,stderr",
+    [
+        ("ruff check missing.py bad.py", _F401 + _E902 + "Found 2 errors.\n", ""),
+        ("ruff check bad.py", _F401 + "Found 1 error.\n", ""),
+        (
+            "ruff check --output-format concise .",
+            "E902 .py:1:8: F401 [*] `os` imported but unused\nFound 1 error.\n",
+            "",
+        ),
+        ("pytest -q", _E902 + "Found 1 error.\n", _NO_SCRIPT),
+        ("npm run test:run", _NO_SCRIPT, ""),
+        # npm prints this header before it runs a script, so the script exists and failed.
+        ("npm run test:run", "\n> test:run\n> node test.js\n\n", _NO_SCRIPT),
+    ],
+)
+def test_real_findings_still_fail_when_output_mentions_a_missing_file(command, stdout, stderr):
+    call = _check(command, 1)
+    call.result |= {"stdout": stdout, "stderr": stderr}
+    assert harvest_checks([call])[0].status == "failed"
+    assert verification_status([call, _check("mypy .", 0)]) == "failed"
+
+
+async def test_real_ruff_run_on_a_missing_file_is_unavailable(tmp_path):
+    from tools.process import run_process
+
+    result = await run_process(
+        ["ruff", "check", "--isolated", "missing.py"],
+        cwd=tmp_path,
+        timeout_seconds=30,
+        output_limit=12000,
+    )
+    call = _check("ruff check --isolated missing.py", result.exit_code)
+    call.result |= {"stdout": result.stdout, "stderr": result.stderr}
+    assert harvest_checks([call])[0].status == "unavailable"
