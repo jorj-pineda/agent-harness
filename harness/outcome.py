@@ -356,14 +356,14 @@ def harvest_tool_errors(tool_calls: list[ToolCallRecord]) -> list[str]:
 def harvest_verification_ran(
     tool_calls: list[ToolCallRecord], *, required_check: list[str] | None = None
 ) -> bool:
-    """True when the latest relevant check passed after the latest file edit."""
+    """True when the latest relevant check passed and no other failure still stands."""
     return verification_status(tool_calls, required_check=required_check) == "passed"
 
 
 def verification_status(
     tool_calls: list[ToolCallRecord], *, required_check: list[str] | None = None
 ) -> VerificationStatus:
-    """Summarize the latest check, invalidating it when a later edit succeeds."""
+    """Summarize the latest check, unless it is stale or hides a failure on the same code."""
     relevant = [
         check
         for check in harvest_checks(tool_calls, required_check=required_check)
@@ -372,4 +372,11 @@ def verification_status(
     if not relevant:
         return "not_run"
     latest = relevant[-1]
-    return "stale" if latest.superseded_by_edit else latest.status
+    if latest.superseded_by_edit:
+        return "stale"
+    if latest.status == "passed":
+        current = {tuple(check.argv): check for check in relevant if not check.superseded_by_edit}
+        # Exit 1 means problems were found. Other codes can mean a mistyped command.
+        if any(check.status == "failed" and check.exit_code == 1 for check in current.values()):
+            return "failed"
+    return latest.status
