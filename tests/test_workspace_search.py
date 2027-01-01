@@ -233,11 +233,11 @@ async def test_fallback_reports_unreadable_directory(
 
     def deny_locked(path):
         if path == str(locked):
-            raise PermissionError(path)
+            raise PermissionError(13, "Permission denied", path)
         return scandir(path)
 
     monkeypatch.setattr(os, "scandir", deny_locked)
-    with pytest.raises(ToolError, match="could not read a directory") as error:
+    with pytest.raises(ToolError, match="could not read the folder locked") as error:
         await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"})
     assert str(tmp_path) not in str(error.value)
 
