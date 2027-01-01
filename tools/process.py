@@ -186,12 +186,15 @@ async def run_process(
             await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
 
         cleanup_task = asyncio.create_task(cleanup())
+        cancellation: asyncio.CancelledError | None = None
         while not cleanup_task.done():
             try:
                 await asyncio.shield(cleanup_task)
-            except asyncio.CancelledError:
-                continue
+            except asyncio.CancelledError as cancelled:
+                cancellation = cancelled
         cleanup_task.result()
+        if cancellation is not None:
+            raise cancellation from None
         if timed_out:
             raise ProcessTimeoutError(
                 f"Command timed out after {timeout_seconds:g}s",
