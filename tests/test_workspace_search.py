@@ -304,6 +304,13 @@ async def test_cancelled_fallback_search_stops_scanning_before_returning(
         ("!src", "top.py"),
         ("!deep/", "lib/src/d.py src/a.py src/b.ts top.py"),
         ("*.PY", ""),
+        ("{src/**,lib/**}", "lib/src/d.py src/a.py src/b.ts src/deep/c.py"),
+        ("{**/deep,**/lib}/**/*.py", "lib/src/d.py src/deep/c.py"),
+        (
+            "{**/*.py,**/*.ts,**/*.js,**/*.c,**/*.h}",
+            "lib/src/d.py src/a.py src/b.ts src/deep/c.py top.py",
+        ),
+        ("!{**/deep/**,**/lib/**}", "src/a.py src/b.ts top.py"),
     ],
 )
 async def test_glob_selects_the_same_files_on_both_backends(
@@ -318,7 +325,7 @@ async def test_glob_selects_the_same_files_on_both_backends(
 
 
 @pytest.mark.parametrize("backend", ["rg", "python"])
-@pytest.mark.parametrize("glob", ["[", "[^]", "{a,b", "a}", "[z-a]", "a\\"])
+@pytest.mark.parametrize("glob", ["[", "[^]", "{a,b", "[z-a]", "a\\"])
 async def test_invalid_glob_is_an_error_not_an_empty_result(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str, glob: str
 ) -> None:
@@ -350,3 +357,17 @@ async def test_glob_does_not_hide_a_file_that_was_named_directly(
         "grep_repo", {"pattern": "needle", "path": "a.py", "glob": "src/*.py"}
     )
     assert [hit["path"] for hit in hits] == ["a.py"]
+
+
+@pytest.mark.parametrize("backend", ["rg", "python"])
+async def test_excluding_a_name_does_not_hide_the_searched_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
+) -> None:
+    select_backend(backend, monkeypatch)
+    for name in ("test-utils/helper.py", "test-utils/tests/inner.py"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("needle\n")
+    hits = await registry(tmp_path, ()).invoke(
+        "grep_repo", {"pattern": "needle", "path": "test-utils", "glob": "!*test*"}
+    )
+    assert [hit["path"] for hit in hits] == ["test-utils/helper.py"]
