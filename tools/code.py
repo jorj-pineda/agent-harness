@@ -53,6 +53,7 @@ GIT_TIMEOUT_S = 15.0
 RUN_COMMAND_TIMEOUT_S = 120.0
 MAX_WRITE_BYTES = 512_000
 MAX_COMMAND_OUTPUT_CHARS = 32_000
+MAX_TIMEOUT_OUTPUT_CHARS = 4_000
 MAX_GREP_OUTPUT_BYTES = 2_000_000
 MAX_GREP_FILE_BYTES = 2_000_000
 MAX_GREP_SCAN_BYTES = 16_000_000
@@ -597,9 +598,13 @@ def build_code_tools(
                 inherit_environment=inherit_environment,
                 # Test and lint tools print their summary last.
                 keep_end=True,
+                interrupt_first=True,
             )
         except ProcessTimeoutError as exc:
-            raise ToolError(str(exc)) from exc
+            output = f"{exc.stdout.strip()}\n{exc.stderr.strip()}".strip()
+            if not output:
+                raise ToolError(str(exc)) from exc
+            raise ToolError(f"{exc}\nLast output:\n{output[-MAX_TIMEOUT_OUTPUT_CHARS:]}") from exc
 
         return {
             "argv": argv,

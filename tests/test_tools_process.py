@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import time
 from pathlib import Path
@@ -124,6 +125,76 @@ async def test_timeout_or_cancellation_kills_child_processes(
     assert not marker.exists()
 
 
+async def _time_out(tmp_path: Path, code: str, **options) -> ProcessTimeoutError:
+    with pytest.raises(ProcessTimeoutError, match=r"^Command timed out after 1s$") as caught:
+        await run_process(
+            [sys.executable, "-u", "-c", code],
+            cwd=tmp_path,
+            timeout_seconds=1,
+            output_limit=1000,
+            **options,
+        )
+    return caught.value
+
+
+async def test_timeout_keeps_what_the_command_had_printed(tmp_path):
+    error = await _time_out(
+        tmp_path,
+        "import sys, time; print('out'); print('err', file=sys.stderr); time.sleep(30)",
+    )
+    assert (error.stdout, error.stderr) == ("out\n", "err\n")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="process group signals are POSIX-only")
+async def test_timeout_can_interrupt_first_so_a_command_reports_where_it_was(tmp_path):
+    code = (
+        "import time\n"
+        "try:\n    time.sleep(30)\n"
+        "except KeyboardInterrupt:\n    print('stuck in sleep')\n"
+    )
+    assert (await _time_out(tmp_path, code)).stdout == ""
+    assert (await _time_out(tmp_path, code, interrupt_first=True)).stdout == "stuck in sleep\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="process group signals are POSIX-only")
+async def test_timeout_still_ends_a_command_that_ignores_signals(tmp_path):
+    started = time.monotonic()
+    error = await _time_out(
+        tmp_path,
+        "import os, signal, time\n"
+        "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "print(os.getpid())\n"
+        "time.sleep(30)\n",
+        interrupt_first=True,
+    )
+    assert time.monotonic() - started < 5
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(error.stdout), 0)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="sessions are POSIX-only")
+@pytest.mark.parametrize("ignored", ["", "SIGINT SIGTERM"])
+async def test_timeout_does_not_wait_for_a_detached_child_that_holds_the_output(tmp_path, ignored):
+    open_before = len(os.listdir("/dev/fd"))
+    started = time.monotonic()
+    error = await _time_out(
+        tmp_path,
+        "import signal, subprocess, sys, time\n"
+        f"for name in {ignored!r}.split():\n"
+        "    signal.signal(getattr(signal, name), signal.SIG_IGN)\n"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(8)'],"
+        " start_new_session=True)\n"
+        "print('parent')\n"
+        "time.sleep(30)\n",
+        interrupt_first=True,
+    )
+    assert time.monotonic() - started < 5
+    assert error.stdout == "parent\n"
+    await asyncio.sleep(0.05)
+    assert len(os.listdir("/dev/fd")) <= open_before
+
+
 @pytest.mark.parametrize(
     "deadline_seconds,limit", [(0, 4), (float("nan"), 4), (True, 4), (1, -1), (1, True)]
 )
@@ -164,7 +235,8 @@ async def test_subprocess_receives_only_selected_environment(
     assert result.stdout.strip() == "None yes"
 
 
-async def test_repeated_cancellation_waits_for_owned_process_cleanup(tmp_path, monkeypatch):
+@pytest.mark.parametrize("timeout_first", [False, True], ids=["cancel", "timeout"])
+async def test_cancellation_waits_for_owned_process_cleanup(tmp_path, monkeypatch, timeout_first):
     import tools.process as processes
 
     entered = asyncio.Event()
@@ -190,13 +262,14 @@ async def test_repeated_cancellation_waits_for_owned_process_cleanup(tmp_path, m
                 "import pathlib,time; pathlib.Path('started').touch(); time.sleep(30)",
             ],
             cwd=tmp_path,
-            timeout_seconds=60,
+            timeout_seconds=1 if timeout_first else 60,
             output_limit=100,
         )
     )
     try:
         await asyncio.to_thread(_wait_for_file, marker)
-        task.cancel()
+        if not timeout_first:
+            task.cancel()
         await asyncio.wait_for(entered.wait(), timeout=2)
         task.cancel()
         await asyncio.sleep(0)

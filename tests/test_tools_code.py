@@ -14,7 +14,7 @@ import pytest
 
 from tools import ToolError, ToolRegistry
 from tools.code import build_code_tools, register_code_tools
-from tools.process import ProcessResult
+from tools.process import ProcessResult, ProcessTimeoutError
 from workspace import Workspace
 
 FIXTURE_REPO = Path(__file__).resolve().parent / "fixtures" / "tiny_repo"
@@ -690,6 +690,50 @@ async def test_run_command_keeps_the_pytest_summary_of_a_noisy_run(tmp_path: Pat
     assert "def test_first" in result["stdout"]
     assert "FAILED test_noisy.py::test_second - AssertionError: the real reason" in result["stdout"]
     assert "2 failed" in result["stdout"]
+
+
+async def test_run_command_timeout_shows_where_pytest_was_stuck(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tools.code.RUN_COMMAND_TIMEOUT_S", 5.0)
+    (tmp_path / "test_slow.py").write_text(
+        "import time\n\ndef test_ok():\n    pass\n\ndef test_stuck():\n    time.sleep(60)\n"
+    )
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    with pytest.raises(ToolError) as caught:
+        await reg.invoke("run_command", {"argv": ["pytest", "-q"]})
+    message = str(caught.value)
+    assert message.startswith("Command timed out after 5s\nLast output:\n")
+    assert "test_slow.py:7: KeyboardInterrupt" in message
+
+
+async def test_run_command_timeout_keeps_only_the_end_of_long_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def timed_out(*_args, **_kwargs):
+        raise ProcessTimeoutError("Command timed out after 120s", stdout="x" * 9_000, stderr="end")
+
+    monkeypatch.setattr("tools.code.run_process", timed_out)
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    with pytest.raises(ToolError) as caught:
+        await reg.invoke("run_command", {"argv": ["pytest"]})
+    expected = "x" * 3_996 + "\nend"
+    assert str(caught.value) == f"Command timed out after 120s\nLast output:\n{expected}"
+
+
+async def test_run_command_timeout_without_output_is_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def timed_out(*_args, **_kwargs):
+        raise ProcessTimeoutError("Command timed out after 120s", stdout="\n")
+
+    monkeypatch.setattr("tools.code.run_process", timed_out)
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    with pytest.raises(ToolError, match=r"^Command timed out after 120s$"):
+        await reg.invoke("run_command", {"argv": ["pytest"]})
 
 
 @pytest.mark.parametrize(

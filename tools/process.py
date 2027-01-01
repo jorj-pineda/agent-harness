@@ -12,9 +12,18 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+INTERRUPT_GRACE_S = 1.0
+KILL_GRACE_S = 0.5
+OUTPUT_GRACE_S = 0.5
+
 
 class ProcessTimeoutError(TimeoutError):
     """A subprocess and its output readers did not finish before the deadline."""
+
+    def __init__(self, message: str, *, stdout: str = "", stderr: str = "") -> None:
+        super().__init__(message)
+        self.stdout = stdout
+        self.stderr = stderr
 
 
 @dataclass(frozen=True)
@@ -45,17 +54,19 @@ def command_environment(
 async def _read_limited(
     stream: asyncio.StreamReader, limit: int, *, keep_end: bool
 ) -> tuple[str, bool]:
+    """Read to the end of the stream. Cancelling returns what was read so far."""
     end_limit = limit // 2 if keep_end else 0
     start_limit = limit - end_limit
     start, end = bytearray(), bytearray()
     truncated = False
-    while chunk := await stream.read(8192):
-        available = start_limit - len(start)
-        start.extend(chunk[:available])
-        end.extend(chunk[available:])
-        if len(end) > end_limit:
-            truncated = True
-            del end[: len(end) - end_limit]
+    with suppress(asyncio.CancelledError):
+        while chunk := await stream.read(8192):
+            available = start_limit - len(start)
+            start.extend(chunk[:available])
+            end.extend(chunk[available:])
+            if len(end) > end_limit:
+                truncated = True
+                del end[: len(end) - end_limit]
     if not truncated:
         return (start + end).decode("utf-8", errors="replace"), False
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -79,13 +90,29 @@ def _signal_tree(process: asyncio.subprocess.Process, sig: signal.Signals) -> No
         pass
 
 
+async def _interrupt_tree(process: asyncio.subprocess.Process) -> None:
+    if os.name != "posix":
+        return
+    _signal_tree(process, signal.SIGINT)
+    with suppress(TimeoutError):
+        await asyncio.wait_for(process.wait(), timeout=INTERRUPT_GRACE_S)
+
+
 async def _stop_tree(process: asyncio.subprocess.Process) -> None:
     _signal_tree(process, signal.SIGTERM)
     with suppress(TimeoutError):
         await asyncio.wait_for(process.wait(), timeout=0.2)
     # Descendants may keep pipes open after their parent exits.
     _signal_tree(process, signal.SIGKILL)
-    await process.wait()
+    # wait() also waits for the pipes to close, and a detached descendant can hold them open.
+    with suppress(TimeoutError):
+        await asyncio.wait_for(process.wait(), timeout=KILL_GRACE_S)
+
+
+def _text_read(reader: asyncio.Task[tuple[str, bool]]) -> str:
+    if reader.cancelled() or reader.exception() is not None:
+        return ""
+    return reader.result()[0]
 
 
 async def run_process(
@@ -97,6 +124,7 @@ async def run_process(
     env: Mapping[str, str] | None = None,
     inherit_environment: bool = True,
     keep_end: bool = False,
+    interrupt_first: bool = False,
 ) -> ProcessResult:
     """Run argv without a shell; terminate its process group on timeout/cancel.
 
@@ -105,6 +133,9 @@ async def run_process(
     This selects child environment only; it is not process isolation.
 
     Output over the limit loses its end, or its middle when `keep_end` is set.
+
+    `interrupt_first` sends a timed-out command Ctrl-C before ending it, so that tools such
+    as pytest can report where they were stuck. ProcessTimeoutError carries the output so far.
     """
     if (
         isinstance(timeout_seconds, bool)
@@ -133,25 +164,43 @@ async def run_process(
     try:
         async with deadline:
             exit_code, stdout_result, stderr_result = await asyncio.gather(
-                process.wait(), stdout_task, stderr_task
+                # A timeout must leave the readers running to collect the last output.
+                process.wait(),
+                asyncio.shield(stdout_task),
+                asyncio.shield(stderr_task),
             )
     except (Exception, asyncio.CancelledError) as exc:
+        timed_out = isinstance(exc, TimeoutError) and deadline.expired()
 
         async def cleanup() -> None:
+            if timed_out and interrupt_first:
+                await _interrupt_tree(process)
             await _stop_tree(process)
+            if timed_out:
+                # A detached descendant can hold the pipes open, so this wait is bounded.
+                await asyncio.wait({stdout_task, stderr_task}, timeout=OUTPUT_GRACE_S)
+            # asyncio keeps our pipe ends open until every holder exits, and has no public close.
+            process._transport.close()  # type: ignore[attr-defined]
             for task in (stdout_task, stderr_task):
                 task.cancel()
             await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
 
         cleanup_task = asyncio.create_task(cleanup())
+        cancellation: asyncio.CancelledError | None = None
         while not cleanup_task.done():
             try:
                 await asyncio.shield(cleanup_task)
-            except asyncio.CancelledError:
-                continue
+            except asyncio.CancelledError as cancelled:
+                cancellation = cancelled
         cleanup_task.result()
-        if isinstance(exc, TimeoutError) and deadline.expired():
-            raise ProcessTimeoutError(f"Command timed out after {timeout_seconds:g}s") from exc
+        if cancellation is not None:
+            raise cancellation from None
+        if timed_out:
+            raise ProcessTimeoutError(
+                f"Command timed out after {timeout_seconds:g}s",
+                stdout=_text_read(stdout_task),
+                stderr=_text_read(stderr_task),
+            ) from exc
         raise
     stdout, stdout_truncated = stdout_result
     stderr, stderr_truncated = stderr_result
