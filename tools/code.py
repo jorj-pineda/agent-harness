@@ -21,7 +21,9 @@ import stat
 import tempfile
 import threading
 import tokenize
+from collections import Counter
 from collections.abc import Iterator, Mapping
+from contextlib import suppress
 from fnmatch import fnmatch
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -53,6 +55,7 @@ MAX_COMMAND_OUTPUT_CHARS = 32_000
 MAX_GREP_OUTPUT_BYTES = 2_000_000
 MAX_GREP_FILE_BYTES = 2_000_000
 MAX_GREP_SCAN_BYTES = 16_000_000
+MAX_REPORTED_GREP_FILES = 5
 MAX_MISMATCH_EXCERPT_CHARS = 4_000
 MAX_REPORTED_MATCH_LINES = 10
 PYTHON_SUFFIXES = frozenset({".py", ".pyi"})
@@ -1021,27 +1024,45 @@ async def _grep_ripgrep(
         raise ToolError(str(exc)) from exc
 
     if proc.stdout_truncated:
+        counts = _rg_match_counts(workspace, proc.stdout)
+        if counts.total() > MAX_GREP_HITS:
+            raise _grep_match_limit_error(counts)
         raise ToolError("grep_repo output exceeded limit; narrow the path or glob.")
     if proc.exit_code not in (0, 1):
         raise ToolError(f"rg failed: {proc.stderr.strip() or proc.stdout.strip()}")
 
     hits: list[dict[str, Any]] = []
-    offset = 0
-    while offset < len(proc.stdout):
-        filename_end = proc.stdout.find("\x00", offset)
-        if filename_end < 0:
-            break
-        # The filename can contain LF, but the match text ends at the next LF.
-        line_end = proc.stdout.find("\n", filename_end + 1)
-        if line_end < 0:
-            line_end = len(proc.stdout)
-        parsed = _parse_rg_line(workspace, proc.stdout[offset:line_end].removesuffix("\r"))
-        offset = line_end + 1
+    for record in _rg_records(proc.stdout):
+        parsed = _parse_rg_line(workspace, record)
         if parsed is not None:
             hits.append(parsed)
             if len(hits) > MAX_GREP_HITS:
-                raise _grep_match_limit_error()
+                raise _grep_match_limit_error(_rg_match_counts(workspace, proc.stdout))
     return hits
+
+
+def _rg_records(stdout: str) -> Iterator[str]:
+    offset = 0
+    while offset < len(stdout):
+        filename_end = stdout.find("\x00", offset)
+        if filename_end < 0:
+            break
+        # The filename can contain LF, but the match text ends at the next LF.
+        line_end = stdout.find("\n", filename_end + 1)
+        if line_end < 0:
+            line_end = len(stdout)
+        yield stdout[offset:line_end].removesuffix("\r")
+        offset = line_end + 1
+
+
+def _rg_match_counts(workspace: Workspace, stdout: str) -> Counter[str]:
+    found = Counter(record.partition("\x00")[0] for record in _rg_records(stdout))
+    counts: Counter[str] = Counter()
+    for name, count in found.items():
+        # Like a normal result, skip a path that no longer resolves inside the workspace.
+        with suppress(ValueError, WorkspaceError):
+            counts[workspace.relative_str(workspace.resolve(name))] = count
+    return counts
 
 
 def _parse_rg_line(workspace: Workspace, line: str) -> dict[str, Any] | None:
@@ -1068,6 +1089,7 @@ def _grep_python(
     stopped: threading.Event,
 ) -> list[dict[str, Any]]:
     hits: list[dict[str, Any]] = []
+    counts: Counter[str] = Counter()
     bytes_read = 0
     for file_path in _iter_files(workspace, target):
         if stopped.is_set():
@@ -1079,11 +1101,15 @@ def _grep_python(
             with file_path.open("rb") as stream:
                 raw = stream.read(allowance + 1)
         except OSError as exc:
+            if len(hits) > MAX_GREP_HITS:
+                break
             raise ToolError(
                 "grep_repo fallback could not read a file; results are incomplete. "
                 "Narrow the path or glob and retry."
             ) from exc
         if len(raw) > allowance:
+            if len(hits) > MAX_GREP_HITS:
+                break
             raise ToolError(
                 "grep_repo fallback exceeded its file or total scan byte limit; "
                 "results are incomplete. Narrow the path or glob, or install ripgrep."
@@ -1094,22 +1120,32 @@ def _grep_python(
             if line.endswith("\n"):
                 line = line[:-1].removesuffix("\r")
             if regex.search(line):
-                hits.append(
-                    {
-                        "path": workspace.relative_str(file_path),
-                        "line": line_no,
-                        "text": line,
-                    }
-                )
-                if len(hits) > MAX_GREP_HITS:
-                    raise _grep_match_limit_error()
+                path = workspace.relative_str(file_path)
+                counts[path] += 1
+                # Past the limit, keep counting so the error can name the busiest files.
+                if len(hits) <= MAX_GREP_HITS:
+                    hits.append({"path": path, "line": line_no, "text": line})
+                if counts[path] > MAX_GREP_HITS:
+                    break
+    if len(hits) > MAX_GREP_HITS:
+        raise _grep_match_limit_error(counts)
     return hits
 
 
-def _grep_match_limit_error() -> ToolError:
+def _grep_match_limit_error(counts: Counter[str]) -> ToolError:
+    """Each search stops counting a file just past the limit, so larger counts are not known."""
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    files = [
+        f"{path} ({f'over {MAX_GREP_HITS}' if count > MAX_GREP_HITS else count})"
+        for path, count in ranked[:MAX_REPORTED_GREP_FILES]
+    ]
+    others = len(ranked) - len(files)
+    if others:
+        files.append(f"and {others} more file{'s' if others > 1 else ''}")
     return ToolError(
         f"grep_repo exceeded {MAX_GREP_HITS} matching lines; results are incomplete. "
-        "Narrow the path, glob, or pattern and search again."
+        "Narrow the path, glob, or pattern and search again. "
+        f"Most matching lines: {', '.join(files)}."
     )
 
 

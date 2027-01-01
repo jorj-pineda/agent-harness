@@ -179,11 +179,12 @@ async def test_overflow_names_files_when_the_output_cap_is_hit_first(
 ) -> None:
     select_backend("rg", monkeypatch)
     monkeypatch.setattr("tools.code.MAX_GREP_OUTPUT_BYTES", 40_000)
-    (tmp_path / "wide.py").write_text(("needle " * 40 + "\n") * 400)
+    for name in ("wide1.py", "wide2.py", "wide3.py"):
+        (tmp_path / name).write_text(("needle " * 20 + "\n") * 400)
     (tmp_path / "wider.js").write_text("needle " * 10_000)
     reg = registry(tmp_path, ())
-    with pytest.raises(ToolError, match=r"results are incomplete.*wide.py \(over 100\)"):
-        await reg.invoke("grep_repo", {"pattern": "needle", "path": "wide.py"})
+    with pytest.raises(ToolError, match=r"results are incomplete.*wide\d.py \(over 100\)"):
+        await reg.invoke("grep_repo", {"pattern": "needle", "glob": "*.py"})
     with pytest.raises(ToolError, match="output exceeded limit"):
         await reg.invoke("grep_repo", {"pattern": "needle", "path": "wider.js"})
 
