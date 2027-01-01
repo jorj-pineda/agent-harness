@@ -704,7 +704,7 @@ async def test_run_command_timeout_shows_where_pytest_was_stuck(
     with pytest.raises(ToolError) as caught:
         await reg.invoke("run_command", {"argv": ["pytest", "-q"]})
     message = str(caught.value)
-    assert message.startswith("Command timed out after 5s. Last output:\n")
+    assert message.startswith("Command timed out after 5s\nLast output:\n")
     assert "test_slow.py:7: KeyboardInterrupt" in message
 
 
@@ -720,7 +720,7 @@ async def test_run_command_timeout_keeps_only_the_end_of_long_output(
     with pytest.raises(ToolError) as caught:
         await reg.invoke("run_command", {"argv": ["pytest"]})
     expected = "x" * 3_996 + "\nend"
-    assert str(caught.value) == f"Command timed out after 120s. Last output:\n{expected}"
+    assert str(caught.value) == f"Command timed out after 120s\nLast output:\n{expected}"
 
 
 async def test_run_command_timeout_without_output_is_unchanged(

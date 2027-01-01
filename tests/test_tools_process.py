@@ -174,15 +174,19 @@ async def test_timeout_still_ends_a_command_that_ignores_signals(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="sessions are POSIX-only")
-async def test_timeout_does_not_wait_for_a_detached_child_that_holds_the_output(tmp_path):
+@pytest.mark.parametrize("ignored", ["", "SIGINT SIGTERM"])
+async def test_timeout_does_not_wait_for_a_detached_child_that_holds_the_output(tmp_path, ignored):
     started = time.monotonic()
     error = await _time_out(
         tmp_path,
-        "import subprocess, sys, time\n"
+        "import signal, subprocess, sys, time\n"
+        f"for name in {ignored!r}.split():\n"
+        "    signal.signal(getattr(signal, name), signal.SIG_IGN)\n"
         "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(8)'],"
         " start_new_session=True)\n"
         "print('parent')\n"
         "time.sleep(30)\n",
+        interrupt_first=True,
     )
     assert time.monotonic() - started < 5
     assert error.stdout == "parent\n"

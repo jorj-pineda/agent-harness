@@ -945,7 +945,8 @@ async def test_repeated_timeouts_stop_even_when_their_output_differs() -> None:
     async def slow(args: EchoInput) -> str:
         nonlocal runs
         runs += 1
-        raise ToolError(f"Command timed out after 120s. Last output:\n2 passed in 120.0{runs}s")
+        output = f"\nLast output:\n2 passed in 120.0{runs}s" if runs > 1 else ""
+        raise ToolError(f"Command timed out after 120s{output}")
 
     provider = FakeProvider(
         [
