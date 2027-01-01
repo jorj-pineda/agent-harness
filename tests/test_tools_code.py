@@ -98,6 +98,60 @@ async def test_read_file_large_file_in_bounded_slices_and_hash(tmp_path: Path) -
         await reg.invoke("read_file", {"path": "large.py"})
 
 
+@pytest.mark.parametrize(
+    "request_range,first,last",
+    [
+        ({}, 1, 500),
+        ({"start_line": 600}, 600, 1099),
+        ({"start_line": 1, "end_line": 1189}, 1, 500),
+    ],
+)
+async def test_read_file_line_limit_names_the_length_and_a_range_that_works(
+    tmp_path: Path, request_range, first, last
+) -> None:
+    (tmp_path / "big.py").write_text("x = 1\n" * 1189)
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    with pytest.raises(ToolError, match="Line range exceeds 500 lines") as caught:
+        await reg.invoke("read_file", {"path": "big.py", **request_range})
+    assert "big.py has 1189 lines" in str(caught.value)
+    assert f"start_line={first} and end_line={last}" in str(caught.value)
+    part = await reg.invoke("read_file", {"path": "big.py", "start_line": first, "end_line": last})
+    assert (part["start_line"], part["end_line"]) == (first, last)
+
+
+async def test_read_file_byte_limit_names_a_range_that_works(tmp_path: Path) -> None:
+    (tmp_path / "wide.txt").write_text(("y" * 9_999 + "\n") * 100)
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    with pytest.raises(ToolError, match="Selected range exceeds 256000 bytes") as caught:
+        await reg.invoke("read_file", {"path": "wide.txt", "start_line": 3})
+    assert "wide.txt has 100 lines" in str(caught.value)
+    assert "start_line=3 and end_line=27" in str(caught.value)
+    part = await reg.invoke("read_file", {"path": "wide.txt", "start_line": 3, "end_line": 27})
+    assert part["end_line"] == 27
+
+
+async def test_read_file_says_when_one_line_is_too_long_to_return(tmp_path: Path) -> None:
+    (tmp_path / "data.json").write_text("short\n" + "z" * 300_000)
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    with pytest.raises(ToolError, match="Selected range exceeds") as caught:
+        await reg.invoke("read_file", {"path": "data.json", "start_line": 2})
+    assert "Line 2 alone is too long" in str(caught.value)
+    assert "end_line=" not in str(caught.value)
+
+
+async def test_read_file_range_past_the_end_of_a_short_file_returns_the_file(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "short.py").write_text("x = 1\n" * 300)
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    result = await reg.invoke("read_file", {"path": "short.py", "start_line": 1, "end_line": 1000})
+    assert (result["end_line"], result["total_lines"]) == (300, 300)
+
+
 async def test_grep_fallback_line_numbers_match_read_file(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("tools.code.shutil.which", lambda _name: None)
     (tmp_path / "source.txt").write_bytes("first\r\nleft\rright\u2028needle\nplain\n".encode())
