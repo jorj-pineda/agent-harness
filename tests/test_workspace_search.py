@@ -219,6 +219,52 @@ async def test_overflow_is_still_explicit_when_counting_fails(
         await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"})
 
 
+@pytest.mark.parametrize("backend", ["rg", "python"])
+@pytest.mark.parametrize(
+    ("glob", "expected"),
+    [
+        ("*.py", "lib/src/d.py src/a.py src/deep/c.py top.py"),
+        ("**/*.py", "lib/src/d.py src/a.py src/deep/c.py top.py"),
+        ("src/*.py", "src/a.py"),
+        ("/*.py", "top.py"),
+        ("src/**", "src/a.py src/b.ts src/deep/c.py"),
+        ("src/**/*.py", "src/a.py src/deep/c.py"),
+        ("**/src/*.py", "lib/src/d.py src/a.py"),
+        ("src/*", "src/a.py src/b.ts"),
+        ("*.{py,ts}", "lib/src/d.py src/a.py src/b.ts src/deep/c.py top.py"),
+        ("{src/a,top}.py", "src/a.py top.py"),
+        ("[!a].py", "lib/src/d.py src/deep/c.py"),
+        ("[a-c].*", "src/a.py src/b.ts src/deep/c.py"),
+        ("?.ts", "src/b.ts"),
+        ("!*.py", "src/b.ts"),
+        ("!src/**", "lib/src/d.py top.py"),
+        ("!src", "top.py"),
+        ("!deep/", "lib/src/d.py src/a.py src/b.ts top.py"),
+        ("*.PY", ""),
+    ],
+)
+async def test_glob_selects_the_same_files_on_both_backends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str, glob: str, expected: str
+) -> None:
+    select_backend(backend, monkeypatch)
+    for name in ("top.py", "src/a.py", "src/b.ts", "src/deep/c.py", "lib/src/d.py"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("needle\n")
+    hits = await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle", "glob": glob})
+    assert " ".join(sorted(hit["path"] for hit in hits)) == expected
+
+
+@pytest.mark.parametrize("backend", ["rg", "python"])
+@pytest.mark.parametrize("glob", ["[", "{a,b", "a}", "[z-a]"])
+async def test_invalid_glob_is_an_error_not_an_empty_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str, glob: str
+) -> None:
+    select_backend(backend, monkeypatch)
+    (tmp_path / "a.py").write_text("needle\n")
+    with pytest.raises(ToolError, match="glob"):
+        await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle", "glob": glob})
+
+
 async def test_fallback_overflow_still_names_files_when_a_later_file_is_too_big(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
