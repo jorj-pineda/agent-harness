@@ -138,7 +138,7 @@ async def test_read_file_says_when_one_line_is_too_long_to_return(tmp_path: Path
     register_code_tools(reg, workspace=Workspace(root=tmp_path))
     with pytest.raises(ToolError, match="Selected range exceeds") as caught:
         await reg.invoke("read_file", {"path": "data.json", "start_line": 2})
-    assert "Line 2 alone is too long" in str(caught.value)
+    assert "Line 2 of 2 is too long" in str(caught.value)
     assert "end_line=" not in str(caught.value)
 
 
