@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import io
-from fnmatch import fnmatch
 from pathlib import PurePosixPath
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from workspace.core import matches_ignore_pattern
 
 from .checkpoints import CheckpointRecord
 from .session_store import SessionStore
@@ -41,7 +42,7 @@ class CheckpointSpanSelection(BaseModel):
             or any(part == ".." for part in path.parts)
         ):
             raise ValueError("Use a canonical relative POSIX file path")
-        if any(fnmatch(part, pattern) for part in path.parts for pattern in REVIEW_IGNORE):
+        if any(matches_ignore_pattern(part, REVIEW_IGNORE) for part in path.parts):
             raise ValueError("Excluded checkpoint paths cannot be selected")
         return value
 

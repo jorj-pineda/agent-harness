@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import hashlib
 from datetime import UTC, datetime
-from fnmatch import fnmatch
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from workspace import SnapshotLimitError, compare, snapshot
-from workspace.core import DEFAULT_IGNORE_GLOBS
+from workspace.core import DEFAULT_IGNORE_GLOBS, matches_ignore_pattern
 
 from .state import IgnoredEntryChanges
 
@@ -64,7 +63,7 @@ def review_fingerprints(fingerprints: dict[str, str]) -> dict[str, str]:
     return {
         path: hashlib.sha256(value.encode()).hexdigest()
         for path, value in fingerprints.items()
-        if not any(fnmatch(part, pattern) for part in Path(path).parts for pattern in ENV_IGNORE)
+        if not any(matches_ignore_pattern(part, ENV_IGNORE) for part in Path(path).parts)
     }
 
 
