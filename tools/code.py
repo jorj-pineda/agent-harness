@@ -283,14 +283,13 @@ def build_code_tools(
         requested_end = start + read_file_default_lines - 1 if windowed else args.end_line
         if args.end_line is not None and args.end_line < start:
             raise ToolError("end_line must be >= start_line")
-        if args.end_line is not None and args.end_line - start + 1 > MAX_READ_LINES:
-            raise ToolError(f"Line range exceeds {MAX_READ_LINES} lines; narrow the request.")
 
         # Scan the full file for its line count and version hash, retaining only
         # the requested range. A large file can therefore be read in slices.
         digest = hashlib.sha256()
         selected: list[str] = []
         selected_bytes = 0
+        exceeded: str | None = None
         total_lines = 0
         scan_bytes = 0
         with _open_regular_file(target) as stream:
@@ -304,19 +303,20 @@ def build_code_tools(
                     )
                 digest.update(raw_line)
                 total_lines += 1
-                if total_lines < start or (
-                    requested_end is not None and total_lines > requested_end
+                # Past a limit, keep counting so the error can say how long the file is.
+                if (
+                    exceeded
+                    or total_lines < start
+                    or (requested_end is not None and total_lines > requested_end)
                 ):
                     continue
                 if len(selected) >= MAX_READ_LINES:
-                    raise ToolError(
-                        f"Line range exceeds {MAX_READ_LINES} lines; narrow the request."
-                    )
+                    exceeded = f"Line range exceeds {MAX_READ_LINES} lines"
+                    continue
                 selected_bytes += len(raw_line)
                 if selected_bytes > MAX_READ_BYTES:
-                    raise ToolError(
-                        f"Selected range exceeds {MAX_READ_BYTES} bytes; narrow the request."
-                    )
+                    exceeded = f"Selected range exceeds {MAX_READ_BYTES} bytes"
+                    continue
                 try:
                     line = raw_line.decode("utf-8")
                 except UnicodeDecodeError as exc:
@@ -326,6 +326,16 @@ def build_code_tools(
                     ) from exc
                 selected.append(line)
 
+        if exceeded and not selected:
+            raise ToolError(
+                f"{exceeded}. Line {start} of {total_lines} is too long for read_file to return."
+            )
+        if exceeded:
+            raise ToolError(
+                f"{exceeded}. {args.path} has {total_lines} lines. Read it in parts: call "
+                f"read_file with start_line={start} and end_line={start + len(selected) - 1}, "
+                "then continue from the next line if needed."
+            )
         if total_lines and start > total_lines:
             raise ToolError(f"start_line {start} beyond file length {total_lines}")
         if not total_lines and start != 1:
