@@ -604,7 +604,7 @@ def build_code_tools(
             output = f"{exc.stdout.strip()}\n{exc.stderr.strip()}".strip()
             if not output:
                 raise ToolError(str(exc)) from exc
-            raise ToolError(f"{exc}. Last output:\n{output[-MAX_TIMEOUT_OUTPUT_CHARS:]}") from exc
+            raise ToolError(f"{exc}\nLast output:\n{output[-MAX_TIMEOUT_OUTPUT_CHARS:]}") from exc
 
         return {
             "argv": argv,

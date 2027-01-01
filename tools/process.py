@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 INTERRUPT_GRACE_S = 1.0
+KILL_GRACE_S = 0.5
 OUTPUT_GRACE_S = 0.5
 
 
@@ -103,7 +104,9 @@ async def _stop_tree(process: asyncio.subprocess.Process) -> None:
         await asyncio.wait_for(process.wait(), timeout=0.2)
     # Descendants may keep pipes open after their parent exits.
     _signal_tree(process, signal.SIGKILL)
-    await process.wait()
+    # wait() also waits for the pipes to close, and a detached descendant can hold them open.
+    with suppress(TimeoutError):
+        await asyncio.wait_for(process.wait(), timeout=KILL_GRACE_S)
 
 
 def _text_read(reader: asyncio.Task[tuple[str, bool]]) -> str:
