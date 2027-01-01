@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import shlex
 from typing import NamedTuple
 
 from workspace.npm import npm_test_prefix
@@ -70,15 +71,32 @@ _PYTEST = _CheckOptions(
     short_with_value="kmrWcpon",
 )
 _MYPY = _CheckOptions(
-    long=frozenset({"--help", "--version", "--command", "--dump-graph"}),
+    long=frozenset({"--help", "--version", "--command", "--dump-graph", "--shadow-file"}),
     short="hVc",
     short_with_value="Omp",
 )
 
 
-def _skips_checking(args: list[str], options: _CheckOptions) -> bool:
-    for arg in args:
-        name = arg.split("=", 1)[0]
+def _ruff_ignores_all(value: str) -> bool:
+    return any(code.strip() == "ALL" for code in value.split(","))
+
+
+def _pytest_override_skips_checking(value: str, depth: int) -> bool:
+    key, sep, raw = value.partition("=")
+    if not sep or key.strip() != "addopts":
+        return False
+    if depth >= 3:
+        return True
+    try:
+        nested = shlex.split(raw)
+    except ValueError:
+        return True
+    return _skips_checking(nested, _PYTEST, _depth=depth + 1)
+
+
+def _skips_checking(args: list[str], options: _CheckOptions, *, _depth: int = 0) -> bool:
+    for i, arg in enumerate(args):
+        name, has_eq, eq_value = arg.partition("=")
         # All three tools read more options from an `@file`, which is not visible here.
         if name in options.long or arg.startswith("@"):
             return True
@@ -86,10 +104,24 @@ def _skips_checking(args: list[str], options: _CheckOptions) -> bool:
             # mypy accepts any unambiguous abbreviation, such as `--vers`.
             if options is _MYPY and len(name) > 2 and any(o.startswith(name) for o in options.long):
                 return True
+            if options is _RUFF and name in {"--ignore", "--extend-ignore"}:
+                value = eq_value if has_eq else (args[i + 1] if i + 1 < len(args) else "")
+                if _ruff_ignores_all(value):
+                    return True
+            if options is _PYTEST and name == "--override-ini":
+                value = eq_value if has_eq else (args[i + 1] if i + 1 < len(args) else "")
+                if _pytest_override_skips_checking(value, _depth):
+                    return True
         elif arg.startswith("-"):
-            for letter in arg[1:]:
+            for pos, letter in enumerate(arg[1:], start=1):
                 if letter in options.short:
                     return True
+                if options is _PYTEST and letter == "o":
+                    rest = arg[pos + 1 :]
+                    value = rest if rest else (args[i + 1] if i + 1 < len(args) else "")
+                    if _pytest_override_skips_checking(value, _depth):
+                        return True
+                    break
                 if letter in options.short_with_value:
                     break
     return False
