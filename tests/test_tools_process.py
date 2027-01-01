@@ -224,7 +224,7 @@ async def test_reader_failure_settles_owned_process_before_return(tmp_path, monk
         started.append(child)
         return child
 
-    async def failed_reader(*args):
+    async def failed_reader(*_args, **_kwargs):
         raise OSError("fixture reader failed")
 
     monkeypatch.setattr(processes.asyncio, "create_subprocess_exec", capture)
