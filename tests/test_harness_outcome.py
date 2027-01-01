@@ -484,3 +484,119 @@ def test_consistent_and_legacy_check_results_keep_existing_meaning(result, statu
     call = ToolCallRecord(name="run_command", arguments={"argv": ["pytest", "-q"]}, result=result)
     assert verification_status([call]) == status
     assert harvest_checks([call])[0].error is None
+
+
+@pytest.mark.parametrize(
+    "mutating_command",
+    [
+        "ruff format .",
+        "ruff check --fix .",
+        "ruff check --fix-only .",
+        "ruff check --add-noqa .",
+        "ruff check --add-noqa=reason .",
+        "ruff check @args.txt",
+    ],
+)
+def test_mutating_ruff_command_supersedes_earlier_checks(mutating_command):
+    pytest_call = ToolCallRecord(
+        name="run_command",
+        arguments={"argv": ["pytest"]},
+        result={"exit_code": 0, "success": True},
+    )
+    ruff_call = ToolCallRecord(
+        name="run_command",
+        arguments={"argv": mutating_command.split()},
+        result={"exit_code": 0, "success": True},
+    )
+    checks = harvest_checks([pytest_call, ruff_call], required_check=["pytest"])
+    assert checks[0].superseded_by_edit is True
+    assert verification_status([pytest_call, ruff_call], required_check=["pytest"]) == "stale"
+
+
+@pytest.mark.parametrize(
+    "mutating_command",
+    [
+        "ruff format .",
+        "ruff check --fix-only .",
+        "ruff check --add-noqa .",
+    ],
+)
+def test_mutating_non_verification_ruff_makes_unconfigured_status_stale(mutating_command):
+    pytest_call = ToolCallRecord(
+        name="run_command",
+        arguments={"argv": ["pytest"]},
+        result={"exit_code": 0, "success": True},
+    )
+    ruff_call = ToolCallRecord(
+        name="run_command",
+        arguments={"argv": mutating_command.split()},
+        result={"exit_code": 0, "success": True},
+    )
+    assert verification_status([pytest_call, ruff_call]) == "stale"
+
+
+def test_ruff_check_fix_supersedes_earlier_pytest_but_still_records_itself():
+    pytest_call = ToolCallRecord(
+        name="run_command",
+        arguments={"argv": ["pytest"]},
+        result={"exit_code": 0, "success": True},
+    )
+    ruff_fix = ToolCallRecord(
+        name="run_command",
+        arguments={"argv": ["ruff", "check", "--fix", "."]},
+        result={"exit_code": 0, "success": True},
+    )
+    checks = harvest_checks([pytest_call, ruff_fix])
+    assert [(c.argv, c.superseded_by_edit, c.status) for c in checks] == [
+        (["pytest"], True, "passed"),
+        (["ruff", "check", "--fix", "."], False, "passed"),
+    ]
+    assert verification_status([pytest_call, ruff_fix]) == "passed"
+
+
+@pytest.mark.parametrize(
+    "readonly_command",
+    [
+        "ruff format --check .",
+        "ruff format --diff .",
+        "ruff format -",
+        "ruff format --help",
+        "ruff check .",
+        "ruff check --fix --diff .",
+        "ruff check --fix --help",
+    ],
+)
+def test_readonly_ruff_commands_do_not_supersede_earlier_checks(readonly_command):
+    pytest_call = ToolCallRecord(
+        name="run_command",
+        arguments={"argv": ["pytest"]},
+        result={"exit_code": 0, "success": True},
+    )
+    ruff_call = ToolCallRecord(
+        name="run_command",
+        arguments={"argv": readonly_command.split()},
+        result={"exit_code": 0, "success": True},
+    )
+    checks = harvest_checks([pytest_call, ruff_call], required_check=["pytest"])
+    assert checks[0].superseded_by_edit is False
+    assert verification_status([pytest_call, ruff_call], required_check=["pytest"]) == "passed"
+
+
+def test_failed_preflight_ruff_does_not_supersede_but_timeout_does():
+    pytest_call = ToolCallRecord(
+        name="run_command",
+        arguments={"argv": ["pytest"]},
+        result={"exit_code": 0, "success": True},
+    )
+    missing = ToolCallRecord(
+        name="run_command",
+        arguments={"argv": ["ruff", "format", "."]},
+        error="Command not found on PATH: ruff",
+    )
+    timed_out = ToolCallRecord(
+        name="run_command",
+        arguments={"argv": ["ruff", "format", "."]},
+        error="Command timed out after 120.0s",
+    )
+    assert verification_status([pytest_call, missing], required_check=["pytest"]) == "passed"
+    assert verification_status([pytest_call, timed_out], required_check=["pytest"]) == "stale"
