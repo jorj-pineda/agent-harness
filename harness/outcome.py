@@ -255,9 +255,10 @@ def _command_may_have_mutated(argv: list[str]) -> bool:
             has_config = True
     if fix_flag is True or fix_only_flag is True:
         return True
-    if fix_flag is False:
-        return False
-    return has_config
+    if has_config:
+        # --no-fix does not cancel config fix-only=true, and --no-fix-only does not cancel fix=true.
+        return not (fix_flag is False and fix_only_flag is False)
+    return False
 
 
 def _may_have_mutated(call: ToolCallRecord, *, required_check: list[str] | None = None) -> bool:
