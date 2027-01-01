@@ -1193,7 +1193,20 @@ def _iter_files(workspace: Workspace, target: Path) -> Iterator[Path]:
     if target.is_file():
         yield target
         return
-    for parent, directories, files in os.walk(target, followlinks=False):
+
+    def walk_error(error: OSError) -> None:
+        # Listing can also fail partway through a folder, and that error names no path.
+        folder = (
+            f"the folder {workspace.relative_str(Path(error.filename))!r}"
+            if error.filename
+            else "a folder"
+        )
+        raise ToolError(
+            f"grep_repo fallback could not read {folder}. Results are incomplete. "
+            "Search a path that does not contain it."
+        ) from error
+
+    for parent, directories, files in os.walk(target, followlinks=False, onerror=walk_error):
         current = Path(parent)
         directories[:] = sorted(
             name
