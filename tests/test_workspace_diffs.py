@@ -61,6 +61,50 @@ def test_diff_omits_sensitive_binary_and_symlink_content(tmp_path: Path) -> None
     assert "outside secret" not in repr(old)
 
 
+def test_diff_and_review_exclude_mixed_case_env_and_ignored_entries(tmp_path: Path) -> None:
+    from harness.workspace_review import REVIEW_IGNORE, review_fingerprints
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "sub").mkdir()
+    (root / ".github").mkdir()
+    (root / ".GIT").mkdir()
+    (root / ".GIT" / "config").write_text("[core]\n", encoding="utf-8")
+    (root / "Node_Modules").mkdir()
+    (root / "Node_Modules" / "pkg.js").write_text("module.exports = 1\n", encoding="utf-8")
+    (root / ".ENV").write_text("SECRET_BEFORE=1\n", encoding="utf-8")
+    (root / ".Env.local").write_text("LOCAL_BEFORE=1\n", encoding="utf-8")
+    (root / "sub" / ".Env.prod").write_text("PROD_BEFORE=1\n", encoding="utf-8")
+    (root / ".github" / "ci.yml").write_text("name: ci\n", encoding="utf-8")
+    (root / "env.py").write_text("VALUE = 1\n", encoding="utf-8")
+
+    before, old = capture(root)
+    (root / ".ENV").write_text("SECRET_AFTER=2\n", encoding="utf-8")
+    (root / ".Env.local").unlink()
+    (root / "sub" / ".Env.prod").write_text("PROD_AFTER=2\n", encoding="utf-8")
+    (root / "env.py").write_text("VALUE = 2\n", encoding="utf-8")
+    after, new = capture(root)
+
+    diffs = {d.path: d for d in review_diffs(compare(before, after), old, new, max_bytes=4000)}
+    assert ".GIT/config" not in before and ".GIT/config" not in after
+    assert "Node_Modules/pkg.js" not in before and "Node_Modules/pkg.js" not in after
+    assert ".github/ci.yml" in after
+    assert "+VALUE = 2\n" in diffs["env.py"].diff
+    for env_path in (".ENV", ".Env.local", "sub/.Env.prod"):
+        assert env_path not in old.texts and env_path not in new.texts
+        assert diffs[env_path].diff == ""
+        assert diffs[env_path].reason == "Environment file content is not captured"
+    assert "SECRET_" not in repr(diffs) and "PROD_" not in repr(diffs)
+
+    # Durable review snapshots and fingerprint persistence also exclude mixed-case .env/.git.
+    ignored_entries: dict[str, str] = {}
+    review_snap = snapshot(root, ignore=REVIEW_IGNORE, ignored_entries=ignored_entries)
+    assert set(review_snap) == {".github/ci.yml", "env.py"}
+    assert ".GIT" in ignored_entries and "Node_Modules" in ignored_entries
+    persisted = review_fingerprints(after)
+    assert set(persisted) == {".github/ci.yml", "env.py"}
+
+
 @pytest.mark.parametrize("file_bytes,total_bytes", [(4, 100), (100, 4)])
 def test_capture_limits_do_not_hide_changed_paths(
     tmp_path: Path,

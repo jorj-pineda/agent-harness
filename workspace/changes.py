@@ -14,11 +14,11 @@ import os
 import stat as stat_module
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 from io import StringIO
 from pathlib import Path
 
-from .core import DEFAULT_IGNORE_GLOBS, WorkspaceError
+from .core import DEFAULT_IGNORE_GLOBS, WorkspaceError, is_env_name
 
 
 class SnapshotLimitError(WorkspaceError):
@@ -50,7 +50,7 @@ class FileDiff:
     reason: str | None = None
 
 
-_DEFAULT_IGNORE_SET = frozenset(DEFAULT_IGNORE_GLOBS)
+_DEFAULT_IGNORE_FOLDED = frozenset(name.casefold() for name in DEFAULT_IGNORE_GLOBS)
 _GLOB_CHARS = frozenset("*?[")
 
 
@@ -58,19 +58,21 @@ def _compile_ignore(patterns: Iterable[str]) -> tuple[frozenset[str], tuple[str,
     literals: list[str] = []
     globs: list[str] = []
     for pattern in patterns:
-        if any(ch in _GLOB_CHARS for ch in pattern):
-            globs.append(pattern)
+        folded = pattern.casefold()
+        if any(ch in _GLOB_CHARS for ch in folded):
+            globs.append(folded)
         else:
-            literals.append(pattern)
+            literals.append(folded)
     return frozenset(literals), tuple(globs)
 
 
 def _is_ignored(name: str, literals: frozenset[str], globs: tuple[str, ...]) -> bool:
-    return name in literals or any(fnmatch(name, pattern) for pattern in globs)
+    folded = name.casefold()
+    return folded in literals or any(fnmatchcase(folded, pattern) for pattern in globs)
 
 
 def _is_env_relative(relative: str) -> bool:
-    return any(part == ".env" or part.startswith(".env.") for part in relative.split("/"))
+    return any(is_env_name(part) for part in relative.split("/"))
 
 
 def _hash_file(
@@ -152,7 +154,9 @@ def snapshot(
             "" if is_root else os.path.relpath(directory, root_str).replace(os.sep, "/") + "/"
         )
         if ignored_entries is not None and is_root:
-            for name in sorted(_DEFAULT_IGNORE_SET.intersection((*dirs, *files))):
+            for name in sorted(
+                entry for entry in (*dirs, *files) if entry.casefold() in _DEFAULT_IGNORE_FOLDED
+            ):
                 if not _is_ignored(name, ignore_literals, ignore_globs):
                     continue
                 # Fixed names keep this extra work bounded. lstat never follows links,

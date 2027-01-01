@@ -7,7 +7,7 @@ import os
 import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -73,13 +73,16 @@ class CapturedCheckpoint:
     contents: dict[str, bytes]
 
 
-_REVIEW_IGNORE_LITERALS = frozenset(p for p in REVIEW_IGNORE if not any(ch in "*?[" for ch in p))
-_REVIEW_IGNORE_GLOBS = tuple(p for p in REVIEW_IGNORE if any(ch in "*?[" for ch in p))
+_REVIEW_IGNORE_LITERALS = frozenset(
+    p.casefold() for p in REVIEW_IGNORE if not any(ch in "*?[" for ch in p)
+)
+_REVIEW_IGNORE_GLOBS = tuple(p.casefold() for p in REVIEW_IGNORE if any(ch in "*?[" for ch in p))
 
 
 def _is_review_ignored(name: str) -> bool:
-    return name in _REVIEW_IGNORE_LITERALS or any(
-        fnmatch(name, pattern) for pattern in _REVIEW_IGNORE_GLOBS
+    folded = name.casefold()
+    return folded in _REVIEW_IGNORE_LITERALS or any(
+        fnmatchcase(folded, pattern) for pattern in _REVIEW_IGNORE_GLOBS
     )
 
 

@@ -44,6 +44,37 @@ def test_checkpoint_saves_exact_binary_text_modes_and_excludes_private_entries(t
     assert (root / ".env").read_bytes() == b"fixture-private-marker"
 
 
+def test_checkpoint_and_spans_exclude_mixed_case_env_and_ignored_entries(tmp_path: Path):
+    from harness.checkpoint_spans import CheckpointSpanSelection
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "env.py").write_bytes(b"ok = True\n")
+    (root / ".github").mkdir()
+    (root / ".github" / "ci.yml").write_bytes(b"name: ci\n")
+    (root / ".ENV").write_bytes(b"API_KEY=secret\n")
+    (root / ".Env.local").write_bytes(b"DB_PASS=secret\n")
+    (root / "sub").mkdir()
+    (root / "sub" / ".Env.prod").write_bytes(b"PROD=secret\n")
+    (root / ".GIT").mkdir()
+    (root / ".GIT" / "config").write_bytes(b"[core]\n")
+    (root / "Node_Modules").mkdir()
+    (root / "Node_Modules" / "pkg.js").write_bytes(b"module.exports = 1\n")
+
+    captured = capture_checkpoint(root, "session-case")
+    assert set(captured.contents) == {"env.py", ".github/ci.yml"}
+    assert set(captured.record.files) == {"env.py", ".github/ci.yml"}
+
+    for excluded in (".ENV", ".Env.local", "sub/.Env.prod", ".GIT/config", "Node_Modules/pkg.js"):
+        with pytest.raises(ValidationError, match="Excluded checkpoint paths"):
+            CheckpointSpanSelection(
+                path=excluded,
+                expected_sha256="0" * 64,
+                start_line=1,
+                end_line=1,
+            )
+
+
 @pytest.mark.parametrize("kind", ["file_link", "dir_link", "fifo"])
 def test_checkpoint_rejects_unsupported_entries(tmp_path: Path, kind: str):
     import os
