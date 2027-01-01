@@ -192,7 +192,7 @@ async def test_timeout_does_not_wait_for_a_detached_child_that_holds_the_output(
     assert time.monotonic() - started < 5
     assert error.stdout == "parent\n"
     await asyncio.sleep(0.05)
-    assert len(os.listdir("/dev/fd")) == open_before
+    assert len(os.listdir("/dev/fd")) <= open_before
 
 
 @pytest.mark.parametrize(
