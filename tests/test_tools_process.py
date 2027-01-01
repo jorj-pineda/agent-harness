@@ -235,7 +235,8 @@ async def test_subprocess_receives_only_selected_environment(
     assert result.stdout.strip() == "None yes"
 
 
-async def test_repeated_cancellation_waits_for_owned_process_cleanup(tmp_path, monkeypatch):
+@pytest.mark.parametrize("timeout_first", [False, True], ids=["cancel", "timeout"])
+async def test_cancellation_waits_for_owned_process_cleanup(tmp_path, monkeypatch, timeout_first):
     import tools.process as processes
 
     entered = asyncio.Event()
@@ -261,13 +262,14 @@ async def test_repeated_cancellation_waits_for_owned_process_cleanup(tmp_path, m
                 "import pathlib,time; pathlib.Path('started').touch(); time.sleep(30)",
             ],
             cwd=tmp_path,
-            timeout_seconds=60,
+            timeout_seconds=1 if timeout_first else 60,
             output_limit=100,
         )
     )
     try:
         await asyncio.to_thread(_wait_for_file, marker)
-        task.cancel()
+        if not timeout_first:
+            task.cancel()
         await asyncio.wait_for(entered.wait(), timeout=2)
         task.cancel()
         await asyncio.sleep(0)
