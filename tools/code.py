@@ -1095,6 +1095,7 @@ def _grep_python(
     counts: Counter[str] = Counter()
     complete = True
     bytes_read = 0
+    output_bytes = 0
     for file_path in _iter_files(workspace, target):
         if stopped.is_set():
             break
@@ -1105,7 +1106,7 @@ def _grep_python(
             with file_path.open("rb") as stream:
                 raw = stream.read(allowance + 1)
         except OSError as exc:
-            if len(hits) > MAX_GREP_HITS:
+            if counts.total() > MAX_GREP_HITS:
                 complete = False
                 break
             raise ToolError(
@@ -1113,7 +1114,7 @@ def _grep_python(
                 "Narrow the path or glob and retry."
             ) from exc
         if len(raw) > allowance:
-            if len(hits) > MAX_GREP_HITS:
+            if counts.total() > MAX_GREP_HITS:
                 complete = False
                 break
             raise ToolError(
@@ -1129,10 +1130,15 @@ def _grep_python(
                 path = workspace.relative_str(file_path)
                 counts[path] += 1
                 # Past the limit, keep counting so the error can name the busiest files.
-                if len(hits) <= MAX_GREP_HITS:
+                if len(hits) >= MAX_GREP_HITS or output_bytes > MAX_GREP_OUTPUT_BYTES:
+                    continue
+                output_bytes += len(line.encode("utf-8"))
+                if output_bytes <= MAX_GREP_OUTPUT_BYTES:
                     hits.append({"path": path, "line": line_no, "text": line})
-    if len(hits) > MAX_GREP_HITS:
+    if counts.total() > MAX_GREP_HITS:
         raise _grep_match_limit_error(counts, complete=complete)
+    if output_bytes > MAX_GREP_OUTPUT_BYTES:
+        raise ToolError("grep_repo output exceeded limit; narrow the path or glob.")
     return hits
 
 

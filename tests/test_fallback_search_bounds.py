@@ -49,3 +49,19 @@ async def test_unreadable_file_does_not_silently_return_no_matches(
     monkeypatch.setattr(Path, "open", deny_open)
     with pytest.raises(ToolError, match=r"could not read.*incomplete"):
         await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"})
+
+
+async def test_fallback_output_limit_counts_decoded_match_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    select_backend("python", monkeypatch)
+    monkeypatch.setattr("tools.code.MAX_GREP_OUTPUT_BYTES", 4)
+    source = tmp_path / "module.py"
+    reg = registry(tmp_path, ())
+    source.write_bytes(b"unmatched\nx\xff\r\n")
+    assert await reg.invoke("grep_repo", {"pattern": "x"}) == [
+        {"path": "module.py", "line": 2, "text": "x\ufffd"}
+    ]
+    source.write_bytes(b"xx\xff")
+    with pytest.raises(ToolError, match="output exceeded limit"):
+        await reg.invoke("grep_repo", {"pattern": "x"})
