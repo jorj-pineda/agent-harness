@@ -580,6 +580,8 @@ def build_code_tools(
                 output_limit=MAX_COMMAND_OUTPUT_CHARS,
                 env=command_env,
                 inherit_environment=inherit_environment,
+                # Test and lint tools print their summary last.
+                keep_end=True,
             )
         except ProcessTimeoutError as exc:
             raise ToolError(str(exc)) from exc

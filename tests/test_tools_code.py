@@ -619,6 +619,20 @@ async def test_run_command_pytest_on_fixture(workspace: Workspace, registry: Too
     assert result["success"] is False  # divide bug in fixture
 
 
+async def test_run_command_keeps_the_pytest_summary_of_a_noisy_run(tmp_path: Path) -> None:
+    (tmp_path / "test_noisy.py").write_text(
+        "def test_first():\n    print('noise ' * 10_000)\n    assert False\n\n"
+        "def test_second():\n    assert 1 == 2, 'the real reason'\n"
+    )
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    result = await reg.invoke("run_command", {"argv": ["pytest", "-q"]})
+    assert result["stdout_truncated"] is True
+    assert "def test_first" in result["stdout"]
+    assert "FAILED test_noisy.py::test_second - AssertionError: the real reason" in result["stdout"]
+    assert "2 failed" in result["stdout"]
+
+
 @pytest.mark.parametrize(
     "argv", [["pytest", "test_a.py\r"], ["npm", "run", "test:run", "--", "a\rb"]]
 )

@@ -41,6 +41,46 @@ async def test_clipped_output_does_not_invent_a_utf8_replacement_character(tmp_p
     assert result.stdout == "A\n...(truncated)"
 
 
+@pytest.mark.parametrize(
+    "output,limit,expected,truncated",
+    [
+        ("abcdefghij", 10, "abcdefghij", False),
+        ("abcdefghijk", 10, "abcde\n...(truncated)\nghijk", True),
+        ("abcdefghijk", 5, "abc\n...(truncated)\njk", True),
+        ("abc", 1, "a\n...(truncated)\n", True),
+        ("abc", 0, "\n...(truncated)\n", True),
+        ("", 0, "", False),
+        # A two-byte character cut on either side of the gap is dropped, not replaced.
+        ("aébbbbbéa", 4, "a\n...(truncated)\na", True),
+        # A character that spans the middle of complete output stays whole.
+        ("aéb", 4, "aéb", False),
+    ],
+)
+async def test_keep_end_returns_both_ends_within_the_limit(
+    tmp_path, output, limit, expected, truncated
+):
+    result = await run_process(
+        [sys.executable, "-c", f"import sys; sys.stdout.buffer.write({output.encode()!r})"],
+        cwd=tmp_path,
+        timeout_seconds=5,
+        output_limit=limit,
+        keep_end=True,
+    )
+    assert (result.stdout, result.stdout_truncated) == (expected, truncated)
+
+
+async def test_keep_end_follows_output_across_many_reads(tmp_path):
+    result = await run_process(
+        [sys.executable, "-c", "print('first'); print('x' * 300_000); print('last')"],
+        cwd=tmp_path,
+        timeout_seconds=5,
+        output_limit=1000,
+        keep_end=True,
+    )
+    assert result.stdout.startswith("first\n") and result.stdout.endswith("x\nlast\n")
+    assert len(result.stdout) == 1000 + len("\n...(truncated)\n")
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="process group termination is POSIX-only")
 @pytest.mark.parametrize("cancel", [False, True])
 async def test_timeout_or_cancellation_kills_child_processes(
@@ -184,7 +224,7 @@ async def test_reader_failure_settles_owned_process_before_return(tmp_path, monk
         started.append(child)
         return child
 
-    async def failed_reader(*args):
+    async def failed_reader(*_args, **_kwargs):
         raise OSError("fixture reader failed")
 
     monkeypatch.setattr(processes.asyncio, "create_subprocess_exec", capture)

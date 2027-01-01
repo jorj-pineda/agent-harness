@@ -42,18 +42,31 @@ def command_environment(
     return env
 
 
-async def _read_limited(stream: asyncio.StreamReader, limit: int) -> tuple[str, bool]:
-    captured = bytearray()
+async def _read_limited(
+    stream: asyncio.StreamReader, limit: int, *, keep_end: bool
+) -> tuple[str, bool]:
+    end_limit = limit // 2 if keep_end else 0
+    start_limit = limit - end_limit
+    start, end = bytearray(), bytearray()
     truncated = False
     while chunk := await stream.read(8192):
-        available = max(0, limit - len(captured))
-        captured.extend(chunk[:available])
-        truncated |= len(chunk) > available
+        available = start_limit - len(start)
+        start.extend(chunk[:available])
+        end.extend(chunk[available:])
+        if len(end) > end_limit:
+            truncated = True
+            del end[: len(end) - end_limit]
+    if not truncated:
+        return (start + end).decode("utf-8", errors="replace"), False
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-    text = decoder.decode(captured, final=not truncated)
-    if truncated:
-        text += "\n...(truncated)"
-    return text, truncated
+    text = decoder.decode(start) + "\n...(truncated)"
+    if keep_end:
+        # Drop the rest of a character that the cut split, as the decoder does for the start.
+        split = 0
+        while split < min(3, len(end)) and end[split] & 0xC0 == 0x80:
+            split += 1
+        text += "\n" + end[split:].decode("utf-8", errors="replace")
+    return text, True
 
 
 def _signal_tree(process: asyncio.subprocess.Process, sig: signal.Signals) -> None:
@@ -83,12 +96,15 @@ async def run_process(
     output_limit: int,
     env: Mapping[str, str] | None = None,
     inherit_environment: bool = True,
+    keep_end: bool = False,
 ) -> ProcessResult:
     """Run argv without a shell; terminate its process group on timeout/cancel.
 
     Replacement mode does not import ambient PATH/locale/virtualenv/temp values.
     Executable paths and platform-required variables remain the caller's responsibility.
     This selects child environment only; it is not process isolation.
+
+    Output over the limit loses its end, or its middle when `keep_end` is set.
     """
     if (
         isinstance(timeout_seconds, bool)
@@ -107,8 +123,12 @@ async def run_process(
         start_new_session=os.name == "posix",
     )
     assert process.stdout is not None and process.stderr is not None
-    stdout_task = asyncio.create_task(_read_limited(process.stdout, output_limit))
-    stderr_task = asyncio.create_task(_read_limited(process.stderr, output_limit))
+    stdout_task = asyncio.create_task(
+        _read_limited(process.stdout, output_limit, keep_end=keep_end)
+    )
+    stderr_task = asyncio.create_task(
+        _read_limited(process.stderr, output_limit, keep_end=keep_end)
+    )
     deadline = asyncio.timeout(timeout_seconds)
     try:
         async with deadline:
