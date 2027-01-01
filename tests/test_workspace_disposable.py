@@ -59,3 +59,23 @@ def test_disposable_workspace_rejects_symlinks(tmp_path: Path) -> None:
     (source / "outside").symlink_to(tmp_path)
     with pytest.raises(WorkspaceError, match="Symlinks"), disposable_workspace(source):
         pass
+
+
+def test_disposable_workspace_excludes_mixed_case_env_and_ignored_entries(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / ".ENV").write_text("API_KEY=secret\n", encoding="utf-8")
+    (source / ".Env.local").write_text("TOKEN=secret\n", encoding="utf-8")
+    (source / ".GIT").mkdir()
+    (source / ".GIT" / "link").symlink_to(tmp_path)
+    (source / ".github").mkdir()
+    (source / ".github" / "ci.yml").write_text("name: ci\n", encoding="utf-8")
+    (source / "env.py").write_text("VALUE = 1\n", encoding="utf-8")
+
+    with disposable_workspace(source) as copy:
+        names = {entry.name for entry in copy.workspace.root.iterdir()}
+        assert ".ENV" not in names
+        assert ".Env.local" not in names
+        assert ".GIT" not in names
+        assert (copy.workspace.root / ".github" / "ci.yml").is_file()
+        assert (copy.workspace.root / "env.py").is_file()
