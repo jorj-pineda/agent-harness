@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import logging
+import re
 import shlex
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from workspace.npm import npm_test_prefix
 
@@ -287,6 +288,24 @@ def _may_have_mutated(call: ToolCallRecord, *, required_check: list[str] | None 
     return _command_may_have_mutated(argv)
 
 
+def _checked_nothing(argv: list[str], result: dict[str, Any]) -> bool:
+    """True when ruff or npm exited 1 because the command was wrong, not the code.
+
+    pytest and mypy use other exit codes for this.
+    """
+    if result.get("exit_code") != 1:
+        return False
+    if argv[0] == "ruff":
+        output = str(result.get("stdout", ""))
+        found = re.search(r"^Found (\d+) errors?", output, re.MULTILINE)
+        unreadable = re.findall(r"^(?:.*:\d+:\d+: )?E902 ", output, re.MULTILINE)
+        return found is not None and len(unreadable) == int(found[1])
+    if argv[0] == "npm":
+        stderr = str(result.get("stderr", ""))
+        return re.search(r"^npm (?:error|ERR!) Missing script:", stderr, re.MULTILINE) is not None
+    return False
+
+
 def harvest_checks(
     tool_calls: list[ToolCallRecord], *, required_check: list[str] | None = None
 ) -> list[CheckRecord]:
@@ -322,6 +341,8 @@ def harvest_checks(
                 error = "Check result has no boolean success flag."
             elif valid_exit and success != (exit_code == 0):
                 error = "Check success flag disagrees with exit_code."
+            elif _checked_nothing(argv, result):
+                error = "Check could not run: a file or script it names is missing or unreadable."
         expected_argv = required_check
         if (
             call.name == PROJECT_CHECK_TOOL_NAME
@@ -375,7 +396,11 @@ def verification_status(
     if latest.superseded_by_edit:
         return "stale"
     if latest.status == "passed":
-        current = {tuple(check.argv): check for check in relevant if not check.superseded_by_edit}
+        current = {
+            tuple(check.argv): check
+            for check in relevant
+            if not check.superseded_by_edit and check.status != "unavailable"
+        }
         # Exit 1 means problems were found. Other codes can mean a mistyped command.
         if any(check.status == "failed" and check.exit_code == 1 for check in current.values()):
             return "failed"
