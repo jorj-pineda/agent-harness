@@ -568,20 +568,25 @@ async def test_list_dir_lists_fixture_files(registry: ToolRegistry) -> None:
     assert "test_calc.py" in names
 
 
-async def test_list_dir_stops_at_entry_cap_before_sorting(tmp_path, monkeypatch):
-    def entries():
-        for name in ("b", "a", "overflow"):
-            yield SimpleNamespace(name=name)
-        pytest.fail("list_dir read past its first overflow entry")
+async def test_list_dir_of_an_endless_folder_stops_at_the_count_limit(tmp_path, monkeypatch):
+    read = 0
+
+    def endless():
+        nonlocal read
+        while True:
+            read += 1
+            yield SimpleNamespace(name=f"f{read}", is_dir=lambda **_kwargs: False)
 
     scandir = MagicMock()
-    scandir.return_value.__enter__.return_value = entries()
+    scandir.return_value.__enter__.side_effect = endless
     monkeypatch.setattr("tools.code.os.scandir", scandir)
     monkeypatch.setattr("tools.code.MAX_LIST_ENTRIES", 2)
+    monkeypatch.setattr("tools.code.MAX_COUNTED_ENTRIES", 10)
     reg = ToolRegistry()
     register_code_tools(reg, workspace=Workspace(root=tmp_path))
     with pytest.raises(ToolError, match="exceeded 2 entries"):
         await reg.invoke("list_dir", {})
+    assert read == 3 + 11
 
 
 async def test_tree_respects_depth(registry: ToolRegistry) -> None:
