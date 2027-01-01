@@ -187,10 +187,28 @@ async def test_overflow_ranks_files_that_each_pass_the_limit_by_their_real_count
         await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"})
 
 
-async def test_output_cap_error_ranks_files_missing_from_the_kept_output(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("backend", ["rg", "python"])
+async def test_search_output_limit_counts_utf8_across_files_and_narrowing_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
 ) -> None:
-    select_backend("rg", monkeypatch)
+    select_backend(backend, monkeypatch)
+    monkeypatch.setattr("tools.code.MAX_GREP_OUTPUT_BYTES", 20_000)
+    line = "é" * 6_000
+    for name in ("a.txt", "b.txt"):
+        (tmp_path / name).write_text(line, encoding="utf-8")
+    reg = registry(tmp_path, ())
+    with pytest.raises(ToolError, match="output exceeded limit"):
+        await reg.invoke("grep_repo", {"pattern": "é"})
+    assert await reg.invoke("grep_repo", {"pattern": "é", "path": "a.txt"}) == [
+        {"path": "a.txt", "line": 1, "text": line}
+    ]
+
+
+@pytest.mark.parametrize("backend", ["rg", "python"])
+async def test_output_cap_error_ranks_files_missing_from_the_kept_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
+) -> None:
+    select_backend(backend, monkeypatch)
     monkeypatch.setattr("tools.code.MAX_GREP_OUTPUT_BYTES", 20_000)
     for index in range(20):
         (tmp_path / f"wide{index:02}.py").write_text(("needle " * 200 + "\n") * 10)
