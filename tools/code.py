@@ -1195,9 +1195,15 @@ def _iter_files(workspace: Workspace, target: Path) -> Iterator[Path]:
         return
 
     def walk_error(error: OSError) -> None:
+        # Listing can also fail partway through a folder, and that error names no path.
+        folder = (
+            f"the folder {workspace.relative_str(Path(error.filename))}"
+            if error.filename
+            else "a folder"
+        )
         raise ToolError(
-            "grep_repo fallback could not read a directory. Results are incomplete. "
-            "Narrow the path to a readable directory and retry."
+            f"grep_repo fallback could not read {folder}. Results are incomplete. "
+            "Search a path that does not contain it."
         ) from error
 
     for parent, directories, files in os.walk(target, followlinks=False, onerror=walk_error):
