@@ -22,11 +22,10 @@ import tempfile
 import threading
 import tokenize
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
-from fnmatch import fnmatch
 from io import BytesIO, StringIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
 from uuid import uuid4
 
@@ -1100,10 +1099,11 @@ def _grep_python(
     counts: Counter[str] = Counter()
     complete = True
     bytes_read = 0
+    selected = _glob_filter(glob) if glob else None
     for file_path in _iter_files(workspace, target):
         if stopped.is_set():
             break
-        if glob and not fnmatch(file_path.name, glob):
+        if selected and not selected(workspace.relative_str(file_path)):
             continue
         try:
             allowance = min(MAX_GREP_FILE_BYTES, MAX_GREP_SCAN_BYTES - bytes_read)
@@ -1187,6 +1187,65 @@ def _largest_subfolders(workspace: Workspace, target: Path) -> str:
     if not sizes:
         return " There are no subfolders to narrow to."
     return f" Largest subfolders by total entries inside: {_ranked_paths(sizes, 'folder')}."
+
+
+def _glob_filter(glob: str) -> Callable[[str], bool]:
+    """Select workspace-relative file paths the way ripgrep's --glob does."""
+    pattern = glob.removeprefix("!")
+    folders_only = pattern.endswith("/")
+    regex = _glob_regex(pattern.removesuffix("/"))
+
+    def selected(path: str) -> bool:
+        if glob.startswith("!"):
+            # Excluding a folder excludes everything inside it.
+            folders = [str(parent) for parent in PurePosixPath(path).parents[:-1]]
+            return not any(map(regex.fullmatch, folders if folders_only else [path, *folders]))
+        return not folders_only and regex.fullmatch(path) is not None
+
+    return selected
+
+
+def _glob_regex(pattern: str) -> re.Pattern[str]:
+    # Without a slash the pattern applies to names in any folder.
+    rest = pattern.removeprefix("/") if "/" in pattern else f"**/{pattern}"
+    regex = ""
+    open_groups = 0
+    at_start = True
+    while rest:
+        size = 1
+        if at_start and rest.startswith("**/"):
+            regex, size = regex + "(?:.*/)?", 3
+        elif at_start and rest == "**":
+            regex, size = regex + ".+", 2
+        elif rest[0] == "*":
+            regex += "[^/]*"
+        elif rest[0] == "?":
+            regex += "[^/]"
+        elif characters := re.match(r"\[([!^]?)(\][^\]]*|[^\]]+)\]", rest):
+            negated, members = characters.groups()
+            members = re.sub(r"([\\\[\]^&~|])", r"\\\1", members)
+            regex += f"[{'^' if negated else ''}{members}]"
+            size = characters.end()
+        elif rest[0] == "{":
+            regex, open_groups = regex + "(?:", open_groups + 1
+        elif rest[0] == "}" and open_groups:
+            regex, open_groups = regex + ")", open_groups - 1
+        elif rest[0] == "," and open_groups:
+            regex += "|"
+        elif rest[0] in "[}" or rest == "\\":
+            raise ToolError(f"Invalid glob pattern: unmatched {rest[0]!r} in {pattern!r}")
+        elif rest[0] == "\\":
+            regex, size = regex + re.escape(rest[1]), 2
+        else:
+            regex += re.escape(rest[0])
+        at_start = rest[size - 1] == "/"
+        rest = rest[size:]
+    if open_groups:
+        raise ToolError(f"Invalid glob pattern: unmatched '{{' in {pattern!r}")
+    try:
+        return re.compile(regex, re.DOTALL)
+    except re.error as exc:
+        raise ToolError(f"Invalid glob pattern: {exc}") from exc
 
 
 def _iter_files(workspace: Workspace, target: Path) -> Iterator[Path]:
