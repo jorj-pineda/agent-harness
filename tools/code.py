@@ -789,8 +789,8 @@ def _replace_mismatch_error(text: str, old_text: str, count: int) -> str:
         windows_hint = ""
         if "\r\n" in text[start:end] and "\r\n" not in old_text:
             windows_hint = (
-                "These lines use \\r\\n (Windows line breaks), which look the same as \\n. "
-                "Send \\r\\n at every line break in both old_text and new_text. "
+                "These lines contain Windows line breaks (carriage return plus newline). Copy "
+                "old_text with the line breaks the file has, and use the same ones in new_text. "
             )
         return (
             "Expected exactly one old_text match; found 0. old_text differs from "
