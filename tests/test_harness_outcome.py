@@ -632,3 +632,51 @@ def test_failed_preflight_ruff_does_not_supersede_but_timeouts_and_partial_error
     assert verification_status([pytest_call, timed_out], required_check=["pytest"]) == "stale"
     assert verification_status([pytest_call, early_timeout], required_check=["pytest"]) == "stale"
     assert verification_status([pytest_call, partial_exit], required_check=["pytest"]) == "stale"
+
+
+def _check(command: str, exit_code: int) -> ToolCallRecord:
+    return ToolCallRecord(
+        name="run_command",
+        arguments={"argv": command.split()},
+        result={"exit_code": exit_code, "success": exit_code == 0},
+    )
+
+
+_EDIT = ToolCallRecord(name="write_file", result={"path": "a.py"})
+
+
+@pytest.mark.parametrize(
+    "calls",
+    [
+        [_check("pytest -q", 1), _check("ruff check .", 0)],
+        [_check("mypy .", 1), _check("pytest -q", 0)],
+        [_EDIT, _check("pytest -q", 1), _check("ruff check .", 0), _check("mypy .", 0)],
+        [_check("pytest -q", 0), _check("pytest -q", 1), _check("ruff check .", 0)],
+    ],
+)
+def test_passing_check_does_not_hide_another_failure_on_the_same_code(calls):
+    assert verification_status(calls) == "failed"
+    assert not harvest_verification_ran(calls)
+
+
+@pytest.mark.parametrize(
+    "calls",
+    [
+        # The same command passed when it was run again.
+        [_check("pytest -q", 1), _check("ruff check .", 0), _check("pytest -q", 0)],
+        # The code changed after the failure.
+        [_check("pytest -q", 1), _EDIT, _check("ruff check .", 0)],
+        [_check("ruff check .", 1), _check("ruff check --fix .", 0)],
+        # The first command never ran properly, so it found nothing wrong with the code.
+        [_check("pytest tests/missing.py", 4), _check("pytest tests", 0)],
+        [_check("pytest -k nothing", 5), _check("pytest", 0)],
+        [_check("mypy missing.py", 2), _check("mypy .", 0)],
+    ],
+)
+def test_resolved_or_unusable_failure_does_not_block_a_later_pass(calls):
+    assert verification_status(calls) == "passed"
+
+
+def test_failure_outside_the_configured_check_does_not_change_its_result():
+    calls = [_check("ruff check .", 1), _check("pytest -q", 0)]
+    assert verification_status(calls, required_check=["pytest", "-q"]) == "passed"
