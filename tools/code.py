@@ -1193,7 +1193,14 @@ def _iter_files(workspace: Workspace, target: Path) -> Iterator[Path]:
     if target.is_file():
         yield target
         return
-    for parent, directories, files in os.walk(target, followlinks=False):
+
+    def walk_error(error: OSError) -> None:
+        raise ToolError(
+            "grep_repo fallback could not read a directory. Results are incomplete. "
+            "Narrow the path to a readable directory and retry."
+        ) from error
+
+    for parent, directories, files in os.walk(target, followlinks=False, onerror=walk_error):
         current = Path(parent)
         directories[:] = sorted(
             name
