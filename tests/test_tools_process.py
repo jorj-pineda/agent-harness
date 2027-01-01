@@ -176,6 +176,7 @@ async def test_timeout_still_ends_a_command_that_ignores_signals(tmp_path):
 @pytest.mark.skipif(sys.platform == "win32", reason="sessions are POSIX-only")
 @pytest.mark.parametrize("ignored", ["", "SIGINT SIGTERM"])
 async def test_timeout_does_not_wait_for_a_detached_child_that_holds_the_output(tmp_path, ignored):
+    open_before = len(os.listdir("/dev/fd"))
     started = time.monotonic()
     error = await _time_out(
         tmp_path,
@@ -190,6 +191,8 @@ async def test_timeout_does_not_wait_for_a_detached_child_that_holds_the_output(
     )
     assert time.monotonic() - started < 5
     assert error.stdout == "parent\n"
+    await asyncio.sleep(0.05)
+    assert len(os.listdir("/dev/fd")) == open_before
 
 
 @pytest.mark.parametrize(
