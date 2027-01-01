@@ -47,6 +47,7 @@ MAX_READ_SCAN_BYTES = 16_000_000
 MAX_GREP_HITS = 100
 MAX_LIST_ENTRIES = 200
 MAX_TREE_ENTRIES = 300
+MAX_COUNTED_ENTRIES = 50_000
 GREP_TIMEOUT_S = 10.0
 GIT_TIMEOUT_S = 15.0
 RUN_COMMAND_TIMEOUT_S = 120.0
@@ -55,7 +56,7 @@ MAX_COMMAND_OUTPUT_CHARS = 32_000
 MAX_GREP_OUTPUT_BYTES = 2_000_000
 MAX_GREP_FILE_BYTES = 2_000_000
 MAX_GREP_SCAN_BYTES = 16_000_000
-MAX_REPORTED_GREP_FILES = 5
+MAX_RANKED_PATHS = 5
 MAX_MISMATCH_EXCERPT_CHARS = 4_000
 MAX_REPORTED_MATCH_LINES = 10
 PYTHON_SUFFIXES = frozenset({".py", ".pyi"})
@@ -422,6 +423,7 @@ def build_code_tools(
                     raise ToolError(
                         f"list_dir exceeded {MAX_LIST_ENTRIES} entries; results are incomplete. "
                         "Choose a narrower directory or use tree with a shallow depth."
+                        + _largest_subfolders(workspace, target)
                     )
         return sorted(entries, key=lambda entry: entry["path"])
 
@@ -440,7 +442,7 @@ def build_code_tools(
             if len(rows) > MAX_TREE_ENTRIES:
                 raise ToolError(
                     f"tree exceeded {MAX_TREE_ENTRIES} entries; results are incomplete. "
-                    "Narrow the path or reduce the depth."
+                    "Narrow the path or reduce the depth." + _largest_subfolders(workspace, target)
                 )
         return rows
 
@@ -1139,15 +1141,47 @@ def _grep_match_limit_error(counts: Counter[str], *, complete: bool = True) -> T
         f"grep_repo exceeded {MAX_GREP_HITS} matching lines; results are incomplete. "
         "Narrow the path, glob, or pattern and search again."
     )
-    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-    if ranked:
-        files = [f"{path} ({count})" for path, count in ranked[:MAX_REPORTED_GREP_FILES]]
-        others = len(ranked) - len(files)
-        if others:
-            files.append(f"and {others} more file{'s' if others > 1 else ''}")
+    if counts:
         so_far = "" if complete else " so far"
-        message += f" Most matching lines{so_far}: {', '.join(files)}."
+        message += f" Most matching lines{so_far}: {_ranked_paths(counts, 'file')}."
     return ToolError(message)
+
+
+def _ranked_paths(counts: Counter[str], kind: str) -> str:
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    parts = [f"{path} ({count})" for path, count in ranked[:MAX_RANKED_PATHS]]
+    others = len(ranked) - len(parts)
+    if others:
+        parts.append(f"and {others} more {kind}{'s' if others > 1 else ''}")
+    return ", ".join(parts)
+
+
+def _largest_subfolders(workspace: Workspace, target: Path) -> str:
+    """Say where a listing could narrow, or nothing when the folders cannot all be counted."""
+    sizes: Counter[str] = Counter()
+    seen = 0
+    pending = [(str(target), "")]
+    try:
+        while pending:
+            directory, subfolder = pending.pop()
+            with os.scandir(directory) as children:
+                for entry in children:
+                    if workspace.is_ignored(Path(entry.name)):
+                        continue
+                    seen += 1
+                    if seen > MAX_COUNTED_ENTRIES:
+                        return ""
+                    if subfolder:
+                        sizes[subfolder] += 1
+                    if entry.is_dir(follow_symlinks=False):
+                        name = subfolder or workspace.relative_str(target / entry.name)
+                        sizes[name] += 0
+                        pending.append((entry.path, name))
+    except OSError:
+        return ""
+    if not sizes:
+        return " There are no subfolders to narrow to."
+    return f" Largest subfolders by total entries inside: {_ranked_paths(sizes, 'folder')}."
 
 
 def _iter_files(workspace: Workspace, target: Path) -> Iterator[Path]:
