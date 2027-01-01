@@ -22,11 +22,10 @@ import tempfile
 import threading
 import tokenize
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
-from fnmatch import fnmatch
 from io import BytesIO, StringIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
 from uuid import uuid4
 
@@ -45,6 +44,7 @@ MAX_READ_BYTES = 256_000
 MAX_READ_LINES = 500
 MAX_READ_SCAN_BYTES = 16_000_000
 MAX_GREP_HITS = 100
+MAX_GLOB_STARS = 4
 MAX_LIST_ENTRIES = 200
 MAX_TREE_ENTRIES = 300
 MAX_COUNTED_ENTRIES = 50_000
@@ -85,7 +85,10 @@ class GrepRepoInput(BaseModel):
     path: str = Field(default=".", description="Repo-relative file or directory to search.")
     glob: str | None = Field(
         default=None,
-        description="Optional glob filter (e.g. '*.py') applied to file names.",
+        description=(
+            "Optional file filter: '*.py' matches names in any folder; "
+            "'src/**/*.py' matches paths from the workspace root."
+        ),
     )
 
 
@@ -1096,6 +1099,10 @@ def _grep_python(
     glob: str | None,
     stopped: threading.Event,
 ) -> list[dict[str, Any]]:
+    # Like ripgrep, search a file that was named directly whatever the filter says.
+    selected = (
+        _glob_filter(glob, workspace.relative_str(target)) if glob and target.is_dir() else None
+    )
     hits: list[dict[str, Any]] = []
     counts: Counter[str] = Counter()
     complete = True
@@ -1103,7 +1110,7 @@ def _grep_python(
     for file_path in _iter_files(workspace, target):
         if stopped.is_set():
             break
-        if glob and not fnmatch(file_path.name, glob):
+        if selected and not selected(workspace.relative_str(file_path)):
             continue
         try:
             allowance = min(MAX_GREP_FILE_BYTES, MAX_GREP_SCAN_BYTES - bytes_read)
@@ -1187,6 +1194,84 @@ def _largest_subfolders(workspace: Workspace, target: Path) -> str:
     if not sizes:
         return " There are no subfolders to narrow to."
     return f" Largest subfolders by total entries inside: {_ranked_paths(sizes, 'folder')}."
+
+
+def _glob_filter(glob: str, searched: str) -> Callable[[str], bool]:
+    """Select workspace-relative file paths the way ripgrep's --glob does."""
+    pattern = glob.removeprefix("!")
+    folders_only = pattern.endswith("/")
+    regex = _glob_regex(pattern.removesuffix("/"))
+    searched_depth = len(PurePosixPath(searched).parts)
+
+    def selected(path: str) -> bool:
+        if glob.startswith("!"):
+            # Excluding a folder excludes everything inside it, except the folder being searched.
+            file = PurePosixPath(path)
+            inner = len(file.parts) - 1 - searched_depth
+            folders = [str(parent) for parent in file.parents[:inner]]
+            return not any(map(regex.fullmatch, folders if folders_only else [path, *folders]))
+        return not folders_only and regex.fullmatch(path) is not None
+
+    return selected
+
+
+def _glob_regex(pattern: str) -> re.Pattern[str]:
+    # Without a slash the pattern applies to names in any folder.
+    rest = pattern.removeprefix("/") if "/" in pattern else f"**/{pattern}"
+    regex = ""
+    stars = 0
+    # For each open brace: whether it began a path part, stars before it, most stars inside it.
+    groups: list[tuple[bool, int, int]] = []
+    at_start = True
+    while rest:
+        size = 1
+        starts_part = False
+        if at_start and (folders := re.match(r"(?:\*\*/)+", rest)):
+            regex, size = regex + "(?:.*/)?", folders.end()
+        elif at_start and re.match(r"\*\*(?:[,}]|$)" if groups else r"\*\*$", rest):
+            regex, size = regex + ".+", 2
+        elif rest[0] == "*":
+            # Every extra star multiplies the time a near miss takes, so a run counts as one.
+            stars += 1
+            if stars > MAX_GLOB_STARS:
+                raise ToolError(
+                    f"Invalid glob pattern: use at most {MAX_GLOB_STARS} * wildcards, "
+                    "or search without a glob"
+                )
+            regex, size = regex + "[^/]*", len(rest) - len(rest.lstrip("*"))
+        elif rest[0] == "?":
+            regex += "[^/]"
+        elif characters := re.match(r"\[([!^]?+)(\][^\]]*|[^\]]+)\]", rest):
+            negated, members = characters.groups()
+            members = re.sub(r"([\\\[\]^&~|])", r"\\\1", members)
+            regex += f"[{'^' if negated else ''}{members}]"
+            size = characters.end()
+        elif rest[0] == "{":
+            regex += "(?:"
+            groups.append((at_start, stars, stars))
+            starts_part = at_start
+        elif rest[0] == "}" and groups:
+            regex += ")"
+            stars = max(stars, groups.pop()[2])
+        elif rest[0] == "," and groups:
+            regex += "|"
+            starts_part, before, most = groups[-1]
+            groups[-1] = (starts_part, before, max(most, stars))
+            stars = before
+        elif rest[0] in "[}" or rest == "\\":
+            raise ToolError(f"Invalid glob pattern: unmatched {rest[0]!r} in {pattern!r}")
+        elif rest[0] == "\\":
+            regex, size = regex + re.escape(rest[1]), 2
+        else:
+            regex += re.escape(rest[0])
+        at_start = starts_part or rest[size - 1] == "/"
+        rest = rest[size:]
+    if groups:
+        raise ToolError(f"Invalid glob pattern: unmatched '{{' in {pattern!r}")
+    try:
+        return re.compile(regex, re.DOTALL)
+    except re.error as exc:
+        raise ToolError(f"Invalid glob pattern: {exc}") from exc
 
 
 def _iter_files(workspace: Workspace, target: Path) -> Iterator[Path]:
