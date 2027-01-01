@@ -252,6 +252,53 @@ async def test_replace_diff_keeps_lf_coordinates_and_marks_unterminated_lines(tm
     assert target.read_bytes() == "prefix\rnew\u2028suffix".encode()
 
 
+@pytest.mark.parametrize(
+    ("prefix", "suffix"),
+    [
+        ("a" * 40_000 + "\n", "b" * 40_000 + "\n"),
+        ("header\n", "line\n" * 9_000),
+    ],
+    ids=["wide-context", "repeated-suffix"],
+)
+async def test_replace_diff_keeps_edit_when_context_overflows(
+    tmp_path: Path, prefix: str, suffix: str
+) -> None:
+    target = tmp_path / "data.txt"
+    raw = f"{prefix}old\n{suffix}".encode()
+    target.write_bytes(raw)
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    result = await reg.invoke(
+        "replace_text",
+        {
+            "path": "data.txt",
+            "old_text": "old",
+            "new_text": "new",
+            "expected_sha256": hashlib.sha256(raw).hexdigest(),
+        },
+    )
+    assert result["diff"] == "--- a/data.txt\n+++ b/data.txt\n@@ -2 +2 @@\n-old\n+new\n"
+    assert target.read_bytes() == f"{prefix}new\n{suffix}".encode()
+
+
+async def test_replace_diff_still_limits_an_oversized_edit(tmp_path: Path) -> None:
+    target = tmp_path / "data.txt"
+    target.write_bytes(b"old\n")
+    reg = ToolRegistry()
+    register_code_tools(reg, workspace=Workspace(root=tmp_path))
+    result = await reg.invoke(
+        "replace_text",
+        {
+            "path": "data.txt",
+            "old_text": "old",
+            "new_text": "x" * 40_000,
+            "expected_sha256": hashlib.sha256(b"old\n").hexdigest(),
+        },
+    )
+    assert result["diff"][32_000:] == "\n...(truncated)"
+    assert target.read_bytes() == b"x" * 40_000 + b"\n"
+
+
 async def test_replace_text_mismatch_errors_say_how_to_fix_the_call(tmp_path: Path) -> None:
     target = tmp_path / "dedupe.py"
     source = "def dedupe(items):\n    return list(set(items))\n"

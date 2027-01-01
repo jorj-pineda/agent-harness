@@ -524,16 +524,7 @@ def build_code_tools(
             if _adds_literal_newline(before, args.old_text, args.new_text, start):
                 raise ToolError(_literal_newline_error(before, args.old_text, args.new_text, start))
 
-        diff_lines = difflib.unified_diff(
-            list(StringIO(before, newline="\n")),
-            list(StringIO(after, newline="\n")),
-            fromfile=f"a/{workspace.relative_str(target)}",
-            tofile=f"b/{workspace.relative_str(target)}",
-        )
-        diff = "".join(
-            line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
-            for line in diff_lines
-        )
+        diff = _replacement_diff(workspace.relative_str(target), before, after)
         # Replace atomically so a failed write leaves the existing file intact.
         temporary_path: str | None = None
         try:
@@ -558,7 +549,7 @@ def build_code_tools(
             "bytes_written": len(encoded),
             "replacement_count": 1,
             "sha256": hashlib.sha256(encoded).hexdigest(),
-            "diff": _truncate_output(diff),
+            "diff": diff,
         }
 
     async def run_command(args: RunCommandInput) -> dict[str, Any]:
@@ -980,10 +971,29 @@ def _existing_test_files(tokens: list[str], workspace: Workspace) -> list[str]:
     return files
 
 
-def _truncate_output(text: str) -> str:
-    if len(text) <= MAX_COMMAND_OUTPUT_CHARS:
-        return text
-    return text[:MAX_COMMAND_OUTPUT_CHARS] + "\n...(truncated)"
+def _replacement_diff(path: str, before: str, after: str) -> str:
+    old = list(StringIO(before, newline="\n"))
+    new = list(StringIO(after, newline="\n"))
+
+    def render(context: int) -> str:
+        lines = difflib.unified_diff(old, new, fromfile=f"a/{path}", tofile=f"b/{path}", n=context)
+        return "".join(
+            line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+            for line in lines
+        )
+
+    diff = render(3)
+    if len(diff) <= MAX_COMMAND_OUTPUT_CHARS:
+        return diff
+
+    # SequenceMatcher can treat a repeated, unchanged suffix as part of the edit.
+    while old and new and old[-1] == new[-1]:
+        old.pop()
+        new.pop()
+    compact = render(0)
+    if len(compact) <= MAX_COMMAND_OUTPUT_CHARS:
+        return compact
+    return compact[:MAX_COMMAND_OUTPUT_CHARS] + "\n...(truncated)"
 
 
 async def _grep_ripgrep(
