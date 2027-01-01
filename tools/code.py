@@ -786,11 +786,17 @@ def _replace_mismatch_error(text: str, old_text: str, count: int) -> str:
         start, end = span
         first_line = text.count("\n", 0, start) + 1
         last_line = text.count("\n", 0, end - 1) + 1
+        windows_hint = ""
+        if "\r\n" in text[start:end] and "\r\n" not in old_text:
+            windows_hint = (
+                "These lines use \\r\\n (Windows line breaks), which look the same as \\n. "
+                "Send \\r\\n at every line break in both old_text and new_text. "
+            )
         return (
             "Expected exactly one old_text match; found 0. old_text differs from "
             f"lines {first_line}-{last_line} only in whitespace. Resend old_text with the "
             "file's indentation, spaces and line breaks, and check new_text for the same "
-            f"mistake. No edit was applied. {_file_excerpt(text[start:end])}"
+            f"mistake. {windows_hint}No edit was applied. {_file_excerpt(text[start:end])}"
         )
     return (
         "Expected exactly one old_text match; found 0. "
