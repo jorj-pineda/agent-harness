@@ -85,7 +85,10 @@ class GrepRepoInput(BaseModel):
     path: str = Field(default=".", description="Repo-relative file or directory to search.")
     glob: str | None = Field(
         default=None,
-        description="Optional glob filter (e.g. '*.py') applied to file names.",
+        description=(
+            "Optional file filter: '*.py' matches names in any folder; "
+            "'src/**/*.py' matches paths from the workspace root."
+        ),
     )
 
 
@@ -1097,7 +1100,9 @@ def _grep_python(
     stopped: threading.Event,
 ) -> list[dict[str, Any]]:
     # Like ripgrep, search a file that was named directly whatever the filter says.
-    selected = _glob_filter(glob) if glob and target.is_dir() else None
+    selected = (
+        _glob_filter(glob, workspace.relative_str(target)) if glob and target.is_dir() else None
+    )
     hits: list[dict[str, Any]] = []
     counts: Counter[str] = Counter()
     complete = True
@@ -1191,16 +1196,19 @@ def _largest_subfolders(workspace: Workspace, target: Path) -> str:
     return f" Largest subfolders by total entries inside: {_ranked_paths(sizes, 'folder')}."
 
 
-def _glob_filter(glob: str) -> Callable[[str], bool]:
+def _glob_filter(glob: str, searched: str) -> Callable[[str], bool]:
     """Select workspace-relative file paths the way ripgrep's --glob does."""
     pattern = glob.removeprefix("!")
     folders_only = pattern.endswith("/")
     regex = _glob_regex(pattern.removesuffix("/"))
+    searched_depth = len(PurePosixPath(searched).parts)
 
     def selected(path: str) -> bool:
         if glob.startswith("!"):
-            # Excluding a folder excludes everything inside it.
-            folders = [str(parent) for parent in PurePosixPath(path).parents[:-1]]
+            # Excluding a folder excludes everything inside it, except the folder being searched.
+            file = PurePosixPath(path)
+            inner = len(file.parts) - 1 - searched_depth
+            folders = [str(parent) for parent in file.parents[:inner]]
             return not any(map(regex.fullmatch, folders if folders_only else [path, *folders]))
         return not folders_only and regex.fullmatch(path) is not None
 
@@ -1211,19 +1219,25 @@ def _glob_regex(pattern: str) -> re.Pattern[str]:
     # Without a slash the pattern applies to names in any folder.
     rest = pattern.removeprefix("/") if "/" in pattern else f"**/{pattern}"
     regex = ""
-    open_groups = stars = 0
+    stars = 0
+    # For each open brace: whether it began a path part, stars before it, most stars inside it.
+    groups: list[tuple[bool, int, int]] = []
     at_start = True
     while rest:
         size = 1
-        if at_start and rest.startswith("**/"):
-            regex, size = regex + "(?:.*/)?", 3
-        elif at_start and rest == "**":
+        starts_part = False
+        if at_start and (folders := re.match(r"(?:\*\*/)+", rest)):
+            regex, size = regex + "(?:.*/)?", folders.end()
+        elif at_start and re.match(r"\*\*(?:[,}]|$)" if groups else r"\*\*$", rest):
             regex, size = regex + ".+", 2
         elif rest[0] == "*":
             # Every extra star multiplies the time a near miss takes, so a run counts as one.
             stars += 1
             if stars > MAX_GLOB_STARS:
-                raise ToolError(f"Invalid glob pattern: use at most {MAX_GLOB_STARS} * wildcards")
+                raise ToolError(
+                    f"Invalid glob pattern: use at most {MAX_GLOB_STARS} * wildcards, "
+                    "or search without a glob"
+                )
             regex, size = regex + "[^/]*", len(rest) - len(rest.lstrip("*"))
         elif rest[0] == "?":
             regex += "[^/]"
@@ -1233,20 +1247,26 @@ def _glob_regex(pattern: str) -> re.Pattern[str]:
             regex += f"[{'^' if negated else ''}{members}]"
             size = characters.end()
         elif rest[0] == "{":
-            regex, open_groups = regex + "(?:", open_groups + 1
-        elif rest[0] == "}" and open_groups:
-            regex, open_groups = regex + ")", open_groups - 1
-        elif rest[0] == "," and open_groups:
+            regex += "(?:"
+            groups.append((at_start, stars, stars))
+            starts_part = at_start
+        elif rest[0] == "}" and groups:
+            regex += ")"
+            stars = max(stars, groups.pop()[2])
+        elif rest[0] == "," and groups:
             regex += "|"
+            starts_part, before, most = groups[-1]
+            groups[-1] = (starts_part, before, max(most, stars))
+            stars = before
         elif rest[0] in "[}" or rest == "\\":
             raise ToolError(f"Invalid glob pattern: unmatched {rest[0]!r} in {pattern!r}")
         elif rest[0] == "\\":
             regex, size = regex + re.escape(rest[1]), 2
         else:
             regex += re.escape(rest[0])
-        at_start = rest[size - 1] == "/"
+        at_start = starts_part or rest[size - 1] == "/"
         rest = rest[size:]
-    if open_groups:
+    if groups:
         raise ToolError(f"Invalid glob pattern: unmatched '{{' in {pattern!r}")
     try:
         return re.compile(regex, re.DOTALL)
