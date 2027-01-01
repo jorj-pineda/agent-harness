@@ -186,13 +186,105 @@ def harvest_patch_summary(tool_calls: list[ToolCallRecord]) -> list[str]:
     return summaries
 
 
-def _may_have_mutated(call: ToolCallRecord) -> bool:
-    return (
-        call.name in EDIT_TOOL_NAMES and call.error is None and isinstance(call.result, dict)
-    ) or (
-        call.interrupted
-        and call.name in {*EDIT_TOOL_NAMES, RUN_COMMAND_TOOL_NAME, PROJECT_CHECK_TOOL_NAME}
+def _has_help_or_version(args: list[str]) -> bool:
+    for arg in args:
+        name = arg.partition("=")[0]
+        if name in {"--help", "--version"}:
+            return True
+        if arg.startswith("-") and not arg.startswith("--"):
+            for letter in arg[1:]:
+                if letter in "hV":
+                    return True
+                if letter == "o":
+                    break
+    return False
+
+
+def _ruff_subcommand_and_args(argv: list[str]) -> tuple[str | None, list[str]]:
+    """Locate the Ruff subcommand even when global flags precede it."""
+    if len(argv) < 2 or argv[0] != "ruff":
+        return None, []
+    i = 1
+    global_args: list[str] = []
+    while i < len(argv):
+        token = argv[i]
+        if token in {"--config", "--color"}:
+            global_args.append(token)
+            if i + 1 < len(argv):
+                global_args.append(argv[i + 1])
+                i += 2
+            else:
+                i += 1
+            continue
+        if token.startswith("-"):
+            global_args.append(token)
+            i += 1
+            continue
+        return token, [*global_args, *argv[i + 1 :]]
+    return None, global_args
+
+
+def _command_may_have_mutated(argv: list[str]) -> bool:
+    """True when an allowlisted command can rewrite source files in place."""
+    subcommand, args = _ruff_subcommand_and_args(argv)
+    if subcommand not in {"format", "check"}:
+        return False
+    if _has_help_or_version(args):
+        return False
+    names = {arg.partition("=")[0] for arg in args}
+    if subcommand == "format":
+        return not (names & {"--check", "--diff"})
+    if "--diff" in names:
+        return False
+    if "--add-noqa" in names or any(arg.startswith("@") for arg in args):
+        return True
+    fix_flag: bool | None = None
+    fix_only_flag: bool | None = None
+    has_config = False
+    for arg in args:
+        name = arg.partition("=")[0]
+        if name == "--fix":
+            fix_flag = True
+        elif name == "--no-fix":
+            fix_flag = False
+        elif name == "--fix-only":
+            fix_only_flag = True
+        elif name == "--no-fix-only":
+            fix_only_flag = False
+        elif name == "--config":
+            has_config = True
+    if fix_flag is True or fix_only_flag is True:
+        return True
+    if has_config:
+        # --no-fix does not cancel config fix-only=true, and --no-fix-only does not cancel fix=true.
+        return not (fix_flag is False and fix_only_flag is False)
+    return False
+
+
+def _may_have_mutated(call: ToolCallRecord, *, required_check: list[str] | None = None) -> bool:
+    if call.name in EDIT_TOOL_NAMES and call.error is None and isinstance(call.result, dict):
+        return True
+    if call.interrupted and call.name in {
+        *EDIT_TOOL_NAMES,
+        RUN_COMMAND_TOOL_NAME,
+        PROJECT_CHECK_TOOL_NAME,
+    }:
+        return True
+    if call.name not in {RUN_COMMAND_TOOL_NAME, PROJECT_CHECK_TOOL_NAME}:
+        return False
+    if call.error is not None:
+        lowered = call.error.lower()
+        if "timed out" not in lowered and "timeout" not in lowered:
+            return False
+    result = call.result if isinstance(call.result, dict) else {}
+    argv = (
+        (result.get("argv") if call.error is None else required_check)
+        if call.name == PROJECT_CHECK_TOOL_NAME
+        else call.arguments.get("argv")
     )
+    if not isinstance(argv, list) or not all(isinstance(token, str) for token in argv):
+        return False
+    return _command_may_have_mutated(argv)
 
 
 def harvest_checks(
@@ -201,7 +293,7 @@ def harvest_checks(
     """List observed verification attempts; a later edit supersedes earlier evidence."""
     checks: list[CheckRecord] = []
     for call in tool_calls:
-        if _may_have_mutated(call):
+        if _may_have_mutated(call, required_check=required_check):
             for check in checks:
                 check.superseded_by_edit = True
             if call.name in EDIT_TOOL_NAMES:
