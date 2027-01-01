@@ -210,6 +210,7 @@ async def test_whitespace_mismatch_returns_text_that_succeeds_when_resent(
     message = str(rejected.value)
     assert lines in message
     assert message.partition("The exact file text is:\n")[2] == actual
+    assert ("Windows line breaks" in message) is ("\r\n" in actual)
     assert target.read_bytes() == source.encode()
 
     await registry.invoke("replace_text", {**arguments, "old_text": actual})

@@ -922,6 +922,32 @@ async def test_read_file_preserves_internal_and_literal_carriage_returns(tmp_pat
     assert path.read_bytes() == raw
 
 
+async def test_replace_text_names_windows_line_breaks_as_the_mismatch(tmp_path):
+    path = tmp_path / "windows.py"
+    raw = b"def a():\r\n    return 1\r\n\r\ndef b():\r\n    return 2\r\n"
+    path.write_bytes(raw)
+    registry = ToolRegistry()
+    register_code_tools(registry, workspace=Workspace(root=tmp_path))
+    edit = {
+        "path": path.name,
+        "old_text": "def a():\n    return 1",
+        "new_text": "def a():\n    return 5",
+        "expected_sha256": hashlib.sha256(raw).hexdigest(),
+    }
+    with pytest.raises(ToolError) as caught:
+        await registry.invoke("replace_text", edit)
+    message = str(caught.value)
+    assert "Windows line breaks (carriage return plus newline)" in message
+    # The model reads this as JSON. A spelled-out escape would arrive doubled, and copying it
+    # into an edit would write backslashes into the file.
+    assert "\\" not in message
+    assert path.read_bytes() == raw
+
+    edit |= {key: edit[key].replace("\n", "\r\n") for key in ("old_text", "new_text")}
+    await registry.invoke("replace_text", edit)
+    assert path.read_bytes() == raw.replace(b"return 1", b"return 5")
+
+
 async def test_read_span_is_exact_multiline_edit_evidence_on_crlf_file(tmp_path):
     path = tmp_path / "source.py"
     raw = b"a = 1\r\nb = 2\r\nuser = 3\r\n"
