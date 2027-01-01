@@ -219,6 +219,69 @@ async def test_overflow_is_still_explicit_when_counting_fails(
         await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"})
 
 
+async def test_fallback_overflow_still_names_files_when_a_later_file_is_too_big(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    select_backend("python", monkeypatch)
+    monkeypatch.setattr("tools.code.MAX_GREP_FILE_BYTES", 2_000)
+    (tmp_path / "a.py").write_text("needle\n" * 150)
+    (tmp_path / "b.py").write_text("needle\n" * 1_000)
+    with pytest.raises(ToolError, match=r"Most matching lines so far: a.py \(150\)\.$"):
+        await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"})
+
+
+async def test_fallback_search_leaves_the_event_loop_responsive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    select_backend("python", monkeypatch)
+    source = tmp_path / "module.py"
+    source.write_text("needle\n")
+    loop_ran = threading.Event()
+    loop_ran_during_search: list[bool] = []
+
+    def slow_files(_workspace: Workspace, _target: Path) -> Iterator[Path]:
+        loop_ran_during_search.append(loop_ran.wait(timeout=5))
+        yield source
+
+    monkeypatch.setattr("tools.code._iter_files", slow_files)
+    search = asyncio.create_task(registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"}))
+    while not search.done():
+        await asyncio.sleep(0.01)
+        if not loop_ran_during_search:
+            loop_ran.set()
+    assert await search == [{"path": "module.py", "line": 1, "text": "needle"}]
+    assert loop_ran_during_search == [True]
+
+
+async def test_cancelled_fallback_search_stops_scanning_before_returning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    select_backend("python", monkeypatch)
+    source = tmp_path / "module.py"
+    source.write_text("nothing here\n")
+    scanning = threading.Event()
+    finished = threading.Event()
+    deadline = time.monotonic() + 5
+
+    def endless_files(_workspace: Workspace, _target: Path) -> Iterator[Path]:
+        try:
+            while time.monotonic() < deadline:
+                scanning.set()
+                time.sleep(0.05)
+                yield source
+        finally:
+            finished.set()
+
+    monkeypatch.setattr("tools.code._iter_files", endless_files)
+    search = asyncio.create_task(registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"}))
+    assert await asyncio.to_thread(scanning.wait, 5)
+    search.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await search
+    assert finished.is_set()
+    assert time.monotonic() < deadline
+
+
 @pytest.mark.parametrize("backend", ["rg", "python"])
 @pytest.mark.parametrize(
     ("glob", "expected"),
@@ -287,66 +350,3 @@ async def test_glob_does_not_hide_a_file_that_was_named_directly(
         "grep_repo", {"pattern": "needle", "path": "a.py", "glob": "src/*.py"}
     )
     assert [hit["path"] for hit in hits] == ["a.py"]
-
-
-async def test_fallback_overflow_still_names_files_when_a_later_file_is_too_big(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    select_backend("python", monkeypatch)
-    monkeypatch.setattr("tools.code.MAX_GREP_FILE_BYTES", 2_000)
-    (tmp_path / "a.py").write_text("needle\n" * 150)
-    (tmp_path / "b.py").write_text("needle\n" * 1_000)
-    with pytest.raises(ToolError, match=r"Most matching lines so far: a.py \(150\)\.$"):
-        await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"})
-
-
-async def test_fallback_search_leaves_the_event_loop_responsive(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    select_backend("python", monkeypatch)
-    source = tmp_path / "module.py"
-    source.write_text("needle\n")
-    loop_ran = threading.Event()
-    loop_ran_during_search: list[bool] = []
-
-    def slow_files(_workspace: Workspace, _target: Path) -> Iterator[Path]:
-        loop_ran_during_search.append(loop_ran.wait(timeout=5))
-        yield source
-
-    monkeypatch.setattr("tools.code._iter_files", slow_files)
-    search = asyncio.create_task(registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"}))
-    while not search.done():
-        await asyncio.sleep(0.01)
-        if not loop_ran_during_search:
-            loop_ran.set()
-    assert await search == [{"path": "module.py", "line": 1, "text": "needle"}]
-    assert loop_ran_during_search == [True]
-
-
-async def test_cancelled_fallback_search_stops_scanning_before_returning(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    select_backend("python", monkeypatch)
-    source = tmp_path / "module.py"
-    source.write_text("nothing here\n")
-    scanning = threading.Event()
-    finished = threading.Event()
-    deadline = time.monotonic() + 5
-
-    def endless_files(_workspace: Workspace, _target: Path) -> Iterator[Path]:
-        try:
-            while time.monotonic() < deadline:
-                scanning.set()
-                time.sleep(0.05)
-                yield source
-        finally:
-            finished.set()
-
-    monkeypatch.setattr("tools.code._iter_files", endless_files)
-    search = asyncio.create_task(registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"}))
-    assert await asyncio.to_thread(scanning.wait, 5)
-    search.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await search
-    assert finished.is_set()
-    assert time.monotonic() < deadline

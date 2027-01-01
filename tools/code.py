@@ -1096,12 +1096,12 @@ def _grep_python(
     glob: str | None,
     stopped: threading.Event,
 ) -> list[dict[str, Any]]:
+    # Like ripgrep, search a file that was named directly whatever the filter says.
+    selected = _glob_filter(glob) if glob and target.is_dir() else None
     hits: list[dict[str, Any]] = []
     counts: Counter[str] = Counter()
     complete = True
     bytes_read = 0
-    # Like ripgrep, search a file that was named directly whatever the filter says.
-    selected = _glob_filter(glob) if glob and target.is_dir() else None
     for file_path in _iter_files(workspace, target):
         if stopped.is_set():
             break
