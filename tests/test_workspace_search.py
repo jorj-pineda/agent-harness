@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import threading
 import time
@@ -217,6 +218,28 @@ async def test_overflow_is_still_explicit_when_counting_fails(
     monkeypatch.setattr("tools.code.run_process", no_counts)
     with pytest.raises(ToolError, match=r"results are incomplete.*search again\.$"):
         await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"})
+
+
+@pytest.mark.parametrize("visible_hits", [0, 1, MAX_GREP_HITS + 1])
+async def test_fallback_reports_unreadable_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, visible_hits: int
+) -> None:
+    select_backend("python", monkeypatch)
+    (tmp_path / "visible.py").write_text("needle\n" * visible_hits)
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    (locked / "hidden.py").write_text("needle\n")
+    scandir = os.scandir
+
+    def deny_locked(path):
+        if path == str(locked):
+            raise PermissionError(path)
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", deny_locked)
+    with pytest.raises(ToolError, match="could not read a directory") as error:
+        await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"})
+    assert str(tmp_path) not in str(error.value)
 
 
 async def test_fallback_overflow_still_names_files_when_a_later_file_is_too_big(
