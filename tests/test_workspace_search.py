@@ -137,6 +137,68 @@ async def test_limit_is_global_and_ignored_matches_do_not_consume_it(
     assert narrowed == [{"path": "third.py", "line": 1, "text": "needle"}]
 
 
+@pytest.mark.parametrize("backend", ["rg", "python"])
+async def test_overflow_names_the_files_with_the_most_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
+) -> None:
+    select_backend(backend, monkeypatch)
+    (tmp_path / "pkg").mkdir()
+    counts = {
+        "a.py": 1,
+        "b.py": 7,
+        "c.py": 30,
+        "pkg/big.py": 250,
+        "x.py": 7,
+        "y.py": 2,
+        "z.py": 100,
+    }
+    for name, count in counts.items():
+        (tmp_path / name).write_text("needle needle\nother\n" * count)
+    with pytest.raises(ToolError, match=r"results are incomplete.*Narrow") as caught:
+        await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"})
+    assert str(caught.value).endswith(
+        "Most matching lines: pkg/big.py (over 100), z.py (100), c.py (30), b.py (7), x.py (7), "
+        "and 2 more files."
+    )
+
+
+@pytest.mark.parametrize("backend", ["rg", "python"])
+async def test_overflow_in_one_file_names_only_that_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
+) -> None:
+    select_backend(backend, monkeypatch)
+    (tmp_path / "only.py").write_text("needle\n" * 300)
+    (tmp_path / "quiet.py").write_text("nothing\n")
+    with pytest.raises(ToolError) as caught:
+        await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"})
+    assert str(caught.value).endswith("Most matching lines: only.py (over 100).")
+
+
+async def test_overflow_names_files_when_the_output_cap_is_hit_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    select_backend("rg", monkeypatch)
+    monkeypatch.setattr("tools.code.MAX_GREP_OUTPUT_BYTES", 40_000)
+    (tmp_path / "wide.py").write_text(("needle " * 40 + "\n") * 400)
+    (tmp_path / "wider.js").write_text("needle " * 10_000)
+    reg = registry(tmp_path, ())
+    with pytest.raises(ToolError, match=r"results are incomplete.*wide.py \(over 100\)"):
+        await reg.invoke("grep_repo", {"pattern": "needle", "path": "wide.py"})
+    with pytest.raises(ToolError, match="output exceeded limit"):
+        await reg.invoke("grep_repo", {"pattern": "needle", "path": "wider.js"})
+
+
+async def test_fallback_overflow_still_names_files_when_a_later_file_is_too_big(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    select_backend("python", monkeypatch)
+    monkeypatch.setattr("tools.code.MAX_GREP_FILE_BYTES", 2_000)
+    (tmp_path / "a.py").write_text("needle\n" * 150)
+    (tmp_path / "b.py").write_text("needle\n" * 1_000)
+    with pytest.raises(ToolError, match=r"Most matching lines: a.py \(over 100\)"):
+        await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle"})
+
+
 async def test_fallback_search_leaves_the_event_loop_responsive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
