@@ -490,10 +490,22 @@ def test_consistent_and_legacy_check_results_keep_existing_meaning(result, statu
     "mutating_command",
     [
         "ruff format .",
+        "ruff format . -",
+        "ruff format - .",
+        "ruff format --exclude - .",
+        "ruff --isolated format .",
+        "ruff -q format .",
+        "ruff --color never format .",
         "ruff check --fix .",
+        "ruff check --no-fix --fix .",
         "ruff check --fix-only .",
         "ruff check --add-noqa .",
         "ruff check --add-noqa=reason .",
+        "ruff check --add-noqa --no-fix .",
+        "ruff check --config fix=true .",
+        "ruff check --config=fix=true .",
+        "ruff check --config ruff.toml .",
+        "ruff --config fix=true check .",
         "ruff check @args.txt",
     ],
 )
@@ -559,10 +571,14 @@ def test_ruff_check_fix_supersedes_earlier_pytest_but_still_records_itself():
     [
         "ruff format --check .",
         "ruff format --diff .",
-        "ruff format -",
         "ruff format --help",
+        "ruff --isolated format --check .",
         "ruff check .",
         "ruff check --fix --diff .",
+        "ruff check --fix --no-fix .",
+        "ruff check --config fix=true --no-fix .",
+        "ruff check --no-fix --config fix=true .",
+        "ruff check --config fix=true --diff .",
         "ruff check --fix --help",
     ],
 )
@@ -582,7 +598,7 @@ def test_readonly_ruff_commands_do_not_supersede_earlier_checks(readonly_command
     assert verification_status([pytest_call, ruff_call], required_check=["pytest"]) == "passed"
 
 
-def test_failed_preflight_ruff_does_not_supersede_but_timeout_does():
+def test_failed_preflight_ruff_does_not_supersede_but_timeouts_and_partial_errors_do():
     pytest_call = ToolCallRecord(
         name="run_command",
         arguments={"argv": ["pytest"]},
@@ -598,5 +614,17 @@ def test_failed_preflight_ruff_does_not_supersede_but_timeout_does():
         arguments={"argv": ["ruff", "format", "."]},
         error="Command timed out after 120.0s",
     )
+    early_timeout = ToolCallRecord(
+        name="run_command",
+        arguments={"argv": ["ruff", "format", "."]},
+        error="Tool 'run_command' reported a timeout before its deadline",
+    )
+    partial_exit = ToolCallRecord(
+        name="run_command",
+        arguments={"argv": ["ruff", "format", "a.py", "missing.py"]},
+        result={"exit_code": 2, "success": False},
+    )
     assert verification_status([pytest_call, missing], required_check=["pytest"]) == "passed"
     assert verification_status([pytest_call, timed_out], required_check=["pytest"]) == "stale"
+    assert verification_status([pytest_call, early_timeout], required_check=["pytest"]) == "stale"
+    assert verification_status([pytest_call, partial_exit], required_check=["pytest"]) == "stale"
