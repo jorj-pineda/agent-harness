@@ -298,11 +298,13 @@ def _checked_nothing(argv: list[str], result: dict[str, Any]) -> bool:
     if argv[0] == "ruff":
         output = str(result.get("stdout", ""))
         found = re.search(r"^Found (\d+) errors?", output, re.MULTILINE)
-        unreadable = re.findall(r"^(?:.*:\d+:\d+: )?E902 ", output, re.MULTILINE)
+        unreadable = re.findall(r"^(?:.*:\d+:\d+: )?E902 .*\(os error \d+\)$", output, re.MULTILINE)
         return found is not None and len(unreadable) == int(found[1])
     if argv[0] == "npm":
+        # npm prints a header to stdout before it runs a script, so output there means it ran.
+        ran = bool(str(result.get("stdout", "")).strip())
         stderr = str(result.get("stderr", ""))
-        return re.search(r"^npm (?:error|ERR!) Missing script:", stderr, re.MULTILINE) is not None
+        return not ran and re.match(r"npm (?:error|ERR!) Missing script:", stderr) is not None
     return False
 
 
