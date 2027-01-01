@@ -937,7 +937,10 @@ async def test_replace_text_names_windows_line_breaks_as_the_mismatch(tmp_path):
     with pytest.raises(ToolError) as caught:
         await registry.invoke("replace_text", edit)
     message = str(caught.value)
-    assert "Send \\r\\n at every line break in both old_text and new_text" in message
+    assert "Windows line breaks (carriage return plus newline)" in message
+    # The model reads this as JSON. A spelled-out escape would arrive doubled, and copying it
+    # into an edit would write backslashes into the file.
+    assert "\\" not in message
     assert path.read_bytes() == raw
 
     edit |= {key: edit[key].replace("\n", "\r\n") for key in ("old_text", "new_text")}
