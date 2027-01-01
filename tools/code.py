@@ -44,6 +44,7 @@ MAX_READ_BYTES = 256_000
 MAX_READ_LINES = 500
 MAX_READ_SCAN_BYTES = 16_000_000
 MAX_GREP_HITS = 100
+MAX_GLOB_STARS = 4
 MAX_LIST_ENTRIES = 200
 MAX_TREE_ENTRIES = 300
 MAX_COUNTED_ENTRIES = 50_000
@@ -1099,7 +1100,8 @@ def _grep_python(
     counts: Counter[str] = Counter()
     complete = True
     bytes_read = 0
-    selected = _glob_filter(glob) if glob else None
+    # Like ripgrep, search a file that was named directly whatever the filter says.
+    selected = _glob_filter(glob) if glob and target.is_dir() else None
     for file_path in _iter_files(workspace, target):
         if stopped.is_set():
             break
@@ -1209,7 +1211,7 @@ def _glob_regex(pattern: str) -> re.Pattern[str]:
     # Without a slash the pattern applies to names in any folder.
     rest = pattern.removeprefix("/") if "/" in pattern else f"**/{pattern}"
     regex = ""
-    open_groups = 0
+    open_groups = stars = 0
     at_start = True
     while rest:
         size = 1
@@ -1218,10 +1220,14 @@ def _glob_regex(pattern: str) -> re.Pattern[str]:
         elif at_start and rest == "**":
             regex, size = regex + ".+", 2
         elif rest[0] == "*":
-            regex += "[^/]*"
+            # Every extra star multiplies the time a near miss takes, so a run counts as one.
+            stars += 1
+            if stars > MAX_GLOB_STARS:
+                raise ToolError(f"Invalid glob pattern: use at most {MAX_GLOB_STARS} * wildcards")
+            regex, size = regex + "[^/]*", len(rest) - len(rest.lstrip("*"))
         elif rest[0] == "?":
             regex += "[^/]"
-        elif characters := re.match(r"\[([!^]?)(\][^\]]*|[^\]]+)\]", rest):
+        elif characters := re.match(r"\[([!^]?+)(\][^\]]*|[^\]]+)\]", rest):
             negated, members = characters.groups()
             members = re.sub(r"([\\\[\]^&~|])", r"\\\1", members)
             regex += f"[{'^' if negated else ''}{members}]"

@@ -255,7 +255,7 @@ async def test_glob_selects_the_same_files_on_both_backends(
 
 
 @pytest.mark.parametrize("backend", ["rg", "python"])
-@pytest.mark.parametrize("glob", ["[", "{a,b", "a}", "[z-a]"])
+@pytest.mark.parametrize("glob", ["[", "[^]", "{a,b", "a}", "[z-a]", "a\\"])
 async def test_invalid_glob_is_an_error_not_an_empty_result(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str, glob: str
 ) -> None:
@@ -263,6 +263,30 @@ async def test_invalid_glob_is_an_error_not_an_empty_result(
     (tmp_path / "a.py").write_text("needle\n")
     with pytest.raises(ToolError, match="glob"):
         await registry(tmp_path, ()).invoke("grep_repo", {"pattern": "needle", "glob": glob})
+
+
+async def test_fallback_limits_wildcards_that_would_make_matching_slow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    select_backend("python", monkeypatch)
+    (tmp_path / "test_user_api.py").write_text("needle\n")
+    search = registry(tmp_path, ())
+    hits = await search.invoke("grep_repo", {"pattern": "needle", "glob": "**/*t*_*.py"})
+    assert len(hits) == 1
+    with pytest.raises(ToolError, match="at most 4"):
+        await search.invoke("grep_repo", {"pattern": "needle", "glob": "*a*a*a*a*b"})
+
+
+@pytest.mark.parametrize("backend", ["rg", "python"])
+async def test_glob_does_not_hide_a_file_that_was_named_directly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
+) -> None:
+    select_backend(backend, monkeypatch)
+    (tmp_path / "a.py").write_text("needle\n")
+    hits = await registry(tmp_path, ()).invoke(
+        "grep_repo", {"pattern": "needle", "path": "a.py", "glob": "src/*.py"}
+    )
+    assert [hit["path"] for hit in hits] == ["a.py"]
 
 
 async def test_fallback_overflow_still_names_files_when_a_later_file_is_too_big(
