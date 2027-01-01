@@ -14,6 +14,8 @@ from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from workspace.core import is_env_name
+
 
 class HeldoutDriftError(ValueError):
     """A held-out evaluation must stop without repairing or rebinding its data."""
@@ -103,7 +105,7 @@ def verify_tree(
             or ".." in path.parts
             or not path.parts
             or "\\" in name
-            or any(part == ".env" or part.startswith(".env.") for part in path.parts)
+            or any(is_env_name(part) for part in path.parts)
         ):
             raise HeldoutDriftError("Invalid held-out pin path")
         directories.update(str(parent) for parent in path.parents)

@@ -415,3 +415,21 @@ def test_observed_preservation_failure_is_latched_even_if_source_is_restored(reg
     with pytest.raises(HeldoutDriftError, match="earlier"):
         guard.check_at("before_grading")
     assert guard.evidence.failed_checkpoint == "before_request"
+
+
+@pytest.mark.parametrize("pin_path", [".ENV", "sub/.Env.local"])
+def test_verify_tree_rejects_mixed_case_env_pin_paths(tmp_path, pin_path: str):
+    import hashlib
+    import stat
+
+    target = tmp_path / pin_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    raw = b"API_KEY=secret\n"
+    target.write_bytes(raw)
+    pin = heldout_guard.FilePin(
+        sha256=hashlib.sha256(raw).hexdigest(),
+        mode=stat.S_IMODE(target.lstat().st_mode),
+        size=len(raw),
+    )
+    with pytest.raises(HeldoutDriftError, match="Invalid held-out pin path"):
+        heldout_guard.verify_tree(tmp_path, {pin_path: pin})

@@ -70,6 +70,8 @@ def test_diff_and_review_exclude_mixed_case_env_and_ignored_entries(tmp_path: Pa
     (root / ".github").mkdir()
     (root / ".GIT").mkdir()
     (root / ".GIT" / "config").write_text("[core]\n", encoding="utf-8")
+    (root / "Node_Modules").mkdir()
+    (root / "Node_Modules" / "pkg.js").write_text("module.exports = 1\n", encoding="utf-8")
     (root / ".ENV").write_text("SECRET_BEFORE=1\n", encoding="utf-8")
     (root / ".Env.local").write_text("LOCAL_BEFORE=1\n", encoding="utf-8")
     (root / "sub" / ".Env.prod").write_text("PROD_BEFORE=1\n", encoding="utf-8")
@@ -85,6 +87,7 @@ def test_diff_and_review_exclude_mixed_case_env_and_ignored_entries(tmp_path: Pa
 
     diffs = {d.path: d for d in review_diffs(compare(before, after), old, new, max_bytes=4000)}
     assert ".GIT/config" not in before and ".GIT/config" not in after
+    assert "Node_Modules/pkg.js" not in before and "Node_Modules/pkg.js" not in after
     assert ".github/ci.yml" in after
     assert "+VALUE = 2\n" in diffs["env.py"].diff
     for env_path in (".ENV", ".Env.local", "sub/.Env.prod"):
@@ -97,7 +100,7 @@ def test_diff_and_review_exclude_mixed_case_env_and_ignored_entries(tmp_path: Pa
     ignored_entries: dict[str, str] = {}
     review_snap = snapshot(root, ignore=REVIEW_IGNORE, ignored_entries=ignored_entries)
     assert set(review_snap) == {".github/ci.yml", "env.py"}
-    assert ".GIT" in ignored_entries
+    assert ".GIT" in ignored_entries and "Node_Modules" in ignored_entries
     persisted = review_fingerprints(after)
     assert set(persisted) == {".github/ci.yml", "env.py"}
 

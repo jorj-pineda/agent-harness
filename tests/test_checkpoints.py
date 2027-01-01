@@ -54,6 +54,8 @@ def test_checkpoint_and_spans_exclude_mixed_case_env_and_ignored_entries(tmp_pat
     (root / ".github" / "ci.yml").write_bytes(b"name: ci\n")
     (root / ".ENV").write_bytes(b"API_KEY=secret\n")
     (root / ".Env.local").write_bytes(b"DB_PASS=secret\n")
+    (root / "sub").mkdir()
+    (root / "sub" / ".Env.prod").write_bytes(b"PROD=secret\n")
     (root / ".GIT").mkdir()
     (root / ".GIT" / "config").write_bytes(b"[core]\n")
     (root / "Node_Modules").mkdir()
